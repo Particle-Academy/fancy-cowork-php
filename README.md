@@ -331,10 +331,10 @@ across requests.
 
 A closed browser never says goodbye, so the server does not wait for one:
 
-- every request from a live participant (same `ref`, same `actingFor`), and every
-  `POST sessions/{id}/heartbeat`, refreshes that participant's `lastSeen`. A refused request
-  counts too, also when `members` no longer admits them: they can do nothing, but stay
-  listed while their browser keeps asking (the Node package counts accepted requests only);
+- every accepted request from a live participant (same `ref`, same `actingFor`),
+  `POST sessions/{id}/heartbeat` included, refreshes that participant's `lastSeen`. A refused
+  one does not, so someone `members` no longer admits is removed after `presence.idle_ms`
+  even if their browser keeps asking;
 - a participant not seen for `presence.idle_ms` is removed, as if it had left (`PeerLeft`
   with `reason: expired`; any baton it held goes back);
 - when the starter is gone the session ends (`SessionEnded`, `reason: starter-left`),

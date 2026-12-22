@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refused request no longer counts as being seen.** Someone `members` stops admitting is
+  removed after `presence.idle_ms`, as in the Node package, even if their browser keeps
+  asking; they were already refused everything, and now they also leave the list. Nothing to
+  do, if your client sends heartbeats: an accepted heartbeat keeps a participant as before.
+
 ## [0.6.0] - 2026-12-22
 
 **Run `php artisan migrate`:** this version adds the table `cowork_starters`. Without it,

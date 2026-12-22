@@ -65,7 +65,7 @@ return [
 
     // Live presence and expiry. A closed browser never says goodbye: a
     // participant not seen (a heartbeat, default every 30 s from the client, or
-    // any request of theirs) for idle_ms is removed; when the starter is gone the
+    // any accepted request of theirs) for idle_ms is removed; when the starter is gone the
     // session ends (end_when_starter_leaves); a session with nobody in it for
     // empty_ms ends. Applied on every read and write, and by `cowork:prune`.
     'presence' => [

@@ -637,7 +637,7 @@ final class CoworkManager
                 if ($original === null) {
                     return [CoworkResponse::refuse(404, Reasons::UNKNOWN_SESSION), [], null];
                 }
-                // Presence first: the caller is alive (it is calling), then anyone
+                // Presence first: the caller is here (if this is accepted), then anyone
                 // idle for presence.idle_ms is gone, and an abandoned session ends.
                 $now = $this->now();
                 $presence = $this->presence($needsConfig);
@@ -649,14 +649,15 @@ final class CoworkManager
                 $snapshot = self::snapshot($host->config);
                 $result = $run($host, $state, $who);
                 if (! $result->allowed()) {
-                    // The sweep is committed even when the operation is refused.
-                    if ($state !== $original) {
-                        $this->store->write($state, $snapshot, $now);
+                    // The sweep is committed, but being refused is not being seen.
+                    $kept = $presence->expire($original, $now, $this->store->lastLeftAt($id));
+                    if ($kept['state'] !== $original) {
+                        $this->store->write($kept['state'], $snapshot, $now);
                     }
                     $decision = $result->decision;
                     $extra = isset($decision['blockedUntil']) ? ['blockedUntil' => $decision['blockedUntil']] : [];
 
-                    return [CoworkResponse::refuse($decision['status'], $decision['reason'], $extra), $events, null];
+                    return [CoworkResponse::refuse($decision['status'], $decision['reason'], $extra), $kept['events'], null];
                 }
                 $next = Presence::touch($result->state, $who->ref, $who->actingFor, $now);
                 $left = count($next['participants']) < count($state['participants']);

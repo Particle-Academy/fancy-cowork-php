@@ -13,7 +13,7 @@ use FancyCowork\Engine\SessionState;
  * Live presence and expiry, pure: no I/O and no clock of its own. A closed
  * browser never says goodbye, so the server cannot wait for one:
  *
- * - every request from a live participant (same ref, same `actingFor`) refreshes
+ * - every accepted request from a live participant (same ref, same `actingFor`) refreshes
  *   its `lastSeen`, and so does `POST {prefix}/sessions/{id}/heartbeat`;
  * - a participant not seen for `presence.idle_ms` is removed (`PeerLeft`, reason
  *   `expired`), exactly as if it had left: any baton it held goes back;

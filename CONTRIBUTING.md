@@ -66,8 +66,9 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   `CoworkManager::heartbeat` and `channelDecision`. `ref` is
   the person at the keyboard, `actingFor` the account; a second identity on a live ref is
   refused, never merged.
-- `src/Presence.php`: live presence and expiry, pure. `touch` (the caller is alive),
-  `expire` (idle participants removed as `PeerLeft` reason `expired`), `endIfAbandoned`
+- `src/Presence.php`: live presence and expiry, pure. `touch` (the caller is here;
+  undone when its request is refused), `expire` (idle participants removed as `PeerLeft`
+  reason `expired`), `endIfAbandoned`
   (`SessionEnded` reason `starter-left` or `empty`). `CoworkManager::onSession` runs it
   inside the row lock on every operation and commits the sweep even when the operation is
   refused; `sync` and `prune` run it too. `lastSeen` is `cowork_participants.last_seen_ms`
@@ -97,10 +98,8 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
 - **Known divergences from the JS leg:** string lengths are counted in code points here
   and in UTF-16 units there (they differ only above U+FFFF); the PHP leg signs channel auth itself (`POST
   {prefix}/auth`), where the JS leg returns the member payload for the host to sign; a url
-  with U+0085 or U+180E is refused here and allowed there, because PHP's `\s` covers them; a
-  refused request counts as being seen here and not there (there, someone `members` no longer
-  admits expires while their browser keeps asking); numeric strings are cast here, for
-  `env()`, and refused there.
+  with U+0085 or U+180E is refused here and allowed there, because PHP's `\s` covers
+  them; numeric strings are cast here, for `env()`, and refused there.
 
 ## Commands
 

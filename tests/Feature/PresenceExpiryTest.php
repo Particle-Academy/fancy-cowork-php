@@ -95,7 +95,64 @@ it('never lets another identity keep a ref alive', function (): void {
     tick(5_000);
 
     expect(http('POST', "/cowork/sessions/{$id}/heartbeat", null, 'a', ['X-Acting-For' => 'someone-else'])['status'])->toBe(409);
+    expect(http('GET', "/cowork/sessions/{$id}", null, 'a', ['X-Acting-For' => 'someone-else'])['status'])->toBe(200);
     expect(syncedParticipants($id, 'b')['a']['lastSeen'])->toBe($joinedAt);
+});
+
+it('expires someone members no longer admits, though their browser keeps asking', function (string $method, string $path, ?array $body): void {
+    bindHost(['a', 'b']);
+    $id = liveSession();
+    bindHost(['a']);
+    $listed = [];
+    foreach (range(1, 10) as $minute) {
+        tick(60_000);
+        expect(http('POST', "/cowork/sessions/{$id}/heartbeat", null, 'a')['status'])->toBe(204);
+        expect(http($method, "/cowork/sessions/{$id}{$path}", $body, 'b')['status'])->toBe(403);
+        $listed[] = array_keys(syncedParticipants($id));
+    }
+
+    expect($listed)->toBe([['a', 'b'], ...array_fill(0, 9, ['a'])]);
+    $left = collect($this->events)->where('type', 'PeerLeft')->values()->all();
+    expect($left)->toHaveCount(1)->and($left[0])->toMatchArray(['ref' => 'b', 'reason' => 'expired']);
+})->with([
+    'heartbeat' => ['POST', '/heartbeat', null],
+    'sync' => ['GET', '', null],
+    'intent' => ['POST', '/intents', ['intent' => ['kind' => 'scroll', 'y' => 1], 'view' => 'b', 'revision' => 0]],
+    'join' => ['POST', '/join', ['route' => '/']],
+    'follow' => ['POST', '/follow', ['target' => 'a']],
+    'end' => ['POST', '/end', null],
+]);
+
+it('ends the session when the starter it removes is the one it refused', function (): void {
+    bindHost(['a', 'b']);
+    $id = liveSession();
+    bindHost(['b']);
+    tick(60_000);
+    expect(http('POST', "/cowork/sessions/{$id}/heartbeat", null, 'b')['status'])->toBe(204);
+    tick(60_000);
+    expect(http('POST', "/cowork/sessions/{$id}/heartbeat", null, 'a')['status'])->toBe(403);
+
+    expect(app('db')->table('cowork_sessions')->where('id', $id)->value('end_reason'))->toBe('starter-left');
+    expect(collect($this->events)->pluck('type')->intersect(['PeerLeft', 'SessionEnded'])->values()->all())->toBe(['PeerLeft', 'SessionEnded']);
+});
+
+it('counts only an accepted request as being seen, and keeps someone who returns after a long silence', function (): void {
+    bindHost(['a', 'b']);
+    $id = liveSession();
+    $joinedAt = TestClock::$now;
+    $seen = static fn (): int => FancyCowork\Presence::lastSeen(app(FancyCowork\Store\SessionStore::class)->read($id)['participants']['b']) - $joinedAt;
+
+    tick(1_000);
+    expect(http('POST', "/cowork/sessions/{$id}/intents", ['intent' => ['kind' => 'nonsense'], 'view' => 'b', 'revision' => 0], 'b')['status'])->toBe(422);
+    expect($seen())->toBe(0);
+    expect(http('POST', "/cowork/sessions/{$id}/intents", ['intent' => ['kind' => 'scroll', 'y' => 1], 'view' => 'b', 'revision' => 0], 'b')['status'])->toBe(202);
+    expect($seen())->toBe(1_000);
+
+    // b's long silence: the last request before it is a's, so only b's return can keep b.
+    tick(100_000);
+    expect(http('POST', "/cowork/sessions/{$id}/heartbeat", null, 'a')['status'])->toBe(204);
+    tick(30_000);
+    expect(http('POST', "/cowork/sessions/{$id}/heartbeat", null, 'b')['status'])->toBe(204);
 });
 
 it('commits the sweep even when the operation that ran it is refused', function (): void {
