@@ -55,7 +55,7 @@ final class Engine
      */
     private static function subjectOf(array $state, array $config): string
     {
-        return isset($config['subject']) && is_string($config['subject']) ? $config['subject'] : (string) $state['starter'];
+        return Config::subject($config) ?? (string) $state['starter'];
     }
 
     private static function membersGate(EngineHost $host, string $ref): ?array

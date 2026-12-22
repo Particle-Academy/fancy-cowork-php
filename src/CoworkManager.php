@@ -192,7 +192,34 @@ final class CoworkManager
     /** The longest request body the routes read, in bytes. */
     public function maxBodyBytes(): int
     {
-        return (int) $this->settings->get('fancy-cowork.max_body_bytes', 131_072);
+        return (int) Config::number('fancy-cowork.max_body_bytes', $this->settings->get('fancy-cowork.max_body_bytes'), 131_072);
+    }
+
+    /** What the routes answer to a body of `$bytes` that is too long; null when they read it. */
+    public function refuseBody(int $bytes): ?CoworkResponse
+    {
+        try {
+            return $bytes > $this->maxBodyBytes() ? CoworkResponse::refuse(413, Reasons::SIZE) : null;
+        } catch (Throwable $e) {
+            $this->report($e);
+
+            return CoworkResponse::refuse(500, Reasons::HOST_ERROR);
+        }
+    }
+
+    /** @return list<string> the numeric package settings that are none, for `cowork:doctor` */
+    public function settingProblems(): array
+    {
+        $problems = [];
+        foreach (['max_body_bytes', 'presence.idle_ms', 'presence.empty_ms', 'publish.retries', 'publish.retry_budget_ms', 'publish.backoff_ms', 'guest.ttl'] as $name) {
+            try {
+                Config::number($name === 'max_body_bytes' ? "fancy-cowork.{$name}" : $name, $this->settings->get("fancy-cowork.{$name}"), 0);
+            } catch (InvalidArgumentException $e) {
+                $problems[] = $e->getMessage();
+            }
+        }
+
+        return $problems;
     }
 
     /**
@@ -613,7 +640,7 @@ final class CoworkManager
                 // Presence first: the caller is alive (it is calling), then anyone
                 // idle for presence.idle_ms is gone, and an abandoned session ends.
                 $now = $this->now();
-                $presence = $this->presence();
+                $presence = $this->presence($needsConfig);
                 $swept = $presence->expire(Presence::touch($original, $who->ref, $who->actingFor, $now), $now, $this->store->lastLeftAt($id));
                 $state = $swept['state'];
                 $events = $swept['events'];
@@ -652,7 +679,7 @@ final class CoworkManager
             if ($after !== null) {
                 return $after($result, $config);
             }
-            $public = self::publicSession($result->state, $config, $this->presence(), $this->now());
+            $public = self::publicSession($result->state, $config, $this->presence($needsConfig), $this->now());
             // Nothing changed (the same person joining again, a presence touch): nothing to tell.
             if ($changed) {
                 $this->broadcast("presence-cowork.session.{$id}", 'cowork.session', $public);
@@ -853,11 +880,20 @@ final class CoworkManager
         }
     }
 
-    private function presence(): Presence
+    /** With `$needed` false (leave, heartbeat) settings that are not valid are reported, and the defaults apply. */
+    private function presence(bool $needed = true): Presence
     {
         $settings = $this->settings->get('fancy-cowork.presence', []);
+        try {
+            return Presence::fromConfig(is_array($settings) ? $settings : []);
+        } catch (InvalidArgumentException $e) {
+            if ($needed) {
+                throw $e;
+            }
+            $this->report($e);
 
-        return Presence::fromConfig(is_array($settings) ? $settings : []);
+            return Presence::fromConfig([]);
+        }
     }
 
     /**

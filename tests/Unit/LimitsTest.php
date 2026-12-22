@@ -37,7 +37,7 @@ function limitDecision(string $route, array $limits, array $intent): array
 
 it('runs the pinned limits cases, byte for byte', function (): void {
     expect(hash_file('sha256', dirname(__DIR__, 2).'/conformance/cowork-limits-v1.json'))
-        ->toBe('1d203e618c2412cf99319f26532fac68ca1a71762f192b74ed6bc8ccc174710d');
+        ->toBe('81ee61fc2e838de314628113e5d169795b7e932e4984a5c7d117fc8c50675328');
 });
 
 foreach (limitCases()['urls'] as $i => $case) {
@@ -73,4 +73,23 @@ it('gives every ref a channel name of its own, in the characters of the protocol
     }
     expect(array_unique($names))->toBe($names);
     expect(fn () => CoworkManager::participantChannel("a\nb"))->toThrow(InvalidArgumentException::class);
+});
+
+foreach (limitCases()['config'] as $i => $case) {
+    it("config {$i}", function () use ($case): void {
+        if (isset($case['error'])) {
+            expect(fn () => Config::resolve($case['config']))->toThrow(InvalidArgumentException::class, $case['error']);
+        } else {
+            $config = Config::resolve($case['config']);
+            expect(array_replace_recursive($config, $case['resolved']))->toBe($config);
+        }
+    });
+}
+
+it('casts the numeric strings that env() gives, and takes no other text or endless number', function (): void {
+    $config = Config::resolve(['rate' => ['intentsPerSecond' => '10'], 'size' => ['appBytes' => '1.5'], 'maxParticipants' => '3', 'control' => ['mode' => 'ranked', 'idleMs' => '500']]);
+    expect([$config['rate']['intentsPerSecond'], $config['size']['appBytes'], $config['maxParticipants'], $config['control']['idleMs']])->toBe([10, 1.5, 3, 500]);
+    foreach ([NAN, INF, '1e999', '-1', '10 per second'] as $value) {
+        expect(fn () => Config::resolve(['maxParticipants' => $value]))->toThrow(InvalidArgumentException::class, '`maxParticipants` must be a number, 0 or more.');
+    }
 });

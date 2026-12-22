@@ -24,13 +24,15 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   `authorizeChannel`, `channelMember`), mirroring fancy-cowork-js's `src/server.ts`.
 - `src/Store/SessionStore.php`: state <-> `cowork_sessions` + `cowork_participants`, query
   builder only, row lock per session. `lockedStarter` locks a starter's `cowork_starters`
-  row while starts are counted and the session is written. It locks with an UPDATE because
-  SQLite ignores `for update`.
+  row while starts are counted and the session is written. Both locks begin with an UPDATE
+  because SQLite ignores `for update`, and a transaction that read first fails at once when
+  another has written.
 - `src/Http/CoworkController.php` + `routes/cowork.php`: thin HTTP face. `received` keeps
   the JSON objects an array would turn into a list (`{}`), so what is relayed, and measured
   (`PipelineContext::received()`), is what came in. Hosts still get arrays. It is a second
   decoding, so it runs only once a member may send the intent. A body over
-  `max_body_bytes` is refused by its length, before any decoding.
+  `max_body_bytes` is refused by its length, before the package decodes it (Laravel may have
+  decoded it once already).
 - `src/Events/*` + `src/Contracts/CoworkEvent.php`: the eight audit events.
   `src/Audit/AuditRecorder.php`: the optional `cowork_audit` writer.
 - `src/GuestTokens.php`: optional signed guest-token `identify` resolver.
@@ -72,8 +74,8 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   (an additive migration; null counts from `joined_at`).
 - `conformance/cowork-v1.json`: the shared fixtures, byte-identical with fancy-cowork-js
   and agent-integrations, pinned by SHA-256 in `tests/Support/Fixtures.php`.
-- `conformance/cowork-limits-v1.json`: urls, route rules, which kinds a rule covers, and
-  channel names. Byte-identical in the PHP, Node, browser and Python packages.
+- `conformance/cowork-limits-v1.json`: urls, route rules, which kinds a rule covers,
+  channel names, and what a config becomes or why it is refused. Byte-identical in the PHP, Node, browser and Python packages.
 - `tests/sabotage.php`: breaks one clause at a time; every mutation must be caught.
 
 ## Invariants a change must keep
@@ -94,7 +96,11 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   `.ai/plans/human-cobrowse-and-chat.md` in the envelope.
 - **Known divergences from the JS leg:** string lengths are counted in code points here
   and in UTF-16 units there (they differ only above U+FFFF); the PHP leg signs channel auth itself (`POST
-  {prefix}/auth`), where the JS leg returns the member payload for the host to sign.
+  {prefix}/auth`), where the JS leg returns the member payload for the host to sign; a url
+  with U+0085 or U+180E is refused here and allowed there, because PHP's `\s` covers them; a
+  refused request counts as being seen here and not there (there, someone `members` no longer
+  admits expires while their browser keeps asking); numeric strings are cast here, for
+  `env()`, and refused there.
 
 ## Commands
 

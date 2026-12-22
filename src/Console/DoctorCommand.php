@@ -41,7 +41,7 @@ final class DoctorCommand extends Command
             return self::FAILURE;
         }
         if ($broken > 0) {
-            $this->error('Requests answer 500 until this is fixed.');
+            $this->error('Fix what is marked above: until then requests can answer 500.');
 
             return self::FAILURE;
         }
@@ -65,9 +65,16 @@ final class DoctorCommand extends Command
         return $missing === [] ? 0 : 1;
     }
 
-    /** 1 when the config resolver's answer for a sample session is not valid. */
+    /** 1 when a package setting is not a number, or the config resolver's answer for a sample session is not valid. */
     private function config(CoworkManager $cowork): int
     {
+        $problems = $cowork->settingProblems();
+        foreach ($problems as $problem) {
+            $this->line(sprintf('  %-10s %s', 'settings', 'NOT VALID -- '.$problem));
+        }
+        if ($problems !== []) {
+            return 1;
+        }
         if (! $cowork->contracts()['config']) {
             return 0;
         }

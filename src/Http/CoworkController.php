@@ -7,7 +7,6 @@ namespace FancyCowork\Http;
 use Closure;
 use FancyCowork\CoworkManager;
 use FancyCowork\CoworkResponse;
-use FancyCowork\Engine\Reasons;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use stdClass;
@@ -78,17 +77,16 @@ final class CoworkController
 
     /**
      * Read the body, unless it is over `fancy-cowork.max_body_bytes`: decoding takes many
-     * times its length in memory, and nobody has been identified yet.
+     * times its length in memory, and nobody has been identified yet. Laravel may have decoded
+     * it once already, before any route runs; only the web server can prevent that.
      *
      * @param  Closure(array<string, mixed>): CoworkResponse  $handle
      */
     private function withBody(Request $request, Closure $handle): JsonResponse
     {
-        if (strlen((string) $request->getContent()) > $this->cowork->maxBodyBytes()) {
-            return CoworkResponse::refuse(413, Reasons::SIZE)->toResponse();
-        }
+        $refusal = $this->cowork->refuseBody(strlen((string) $request->getContent()));
 
-        return $handle(self::body($request))->toResponse();
+        return ($refusal ?? $handle(self::body($request)))->toResponse();
     }
 
     /**

@@ -205,6 +205,84 @@ it('warns in the doctor when the body limit is below the sizes the config allows
     expect(runDoctor()[1])->not->toContain('max_body_bytes');
 });
 
+it('never lets the starter consent for a subject that is not a ref', function (): void {
+    $handler = reported();
+    bindHost(config: ['consent' => 'accept']);
+    $id = http('POST', '/cowork/sessions', ['mode' => 'start'], 'a')['body']['session']['id'];
+    cowork()->config(fn (): array => ['consent' => 'accept', 'subject' => 42]);
+    expect(http('POST', "/cowork/sessions/{$id}/consent", [], 'a'))->toMatchArray(['status' => 500, 'body' => ['reason' => 'cowork.host.error']]);
+    expect($handler->messages)->toBe(['cowork config: `subject` must be a ref: text that is not empty.']);
+    expect(app(SessionStore::class)->read($id)['consented'])->toBeFalse();
+    expect(runDoctor()[1])->toContain('`subject` must be a ref');
+});
+
+it('reports a package setting that is not a number, and says so in the doctor', function (string $setting, string $name): void {
+    $handler = reported();
+    bindHost();
+    $id = liveSession();
+    app('config')->set($setting, 'abc');
+    expect(http('POST', "/cowork/sessions/{$id}/join", [], 'b'))->toMatchArray(['status' => 500, 'body' => ['reason' => 'cowork.host.error']]);
+    expect($handler->messages)->toBe(["cowork config: `{$name}` must be a number, 0 or more."]);
+    [$code, $text] = runDoctor();
+    expect($code)->toBe(1)->and($text)->toContain("`{$name}` must be a number");
+    // Staying in, and getting out, never depends on it.
+    expect(http('POST', "/cowork/sessions/{$id}/heartbeat", null, 'b')['status'])->toBe(204);
+    expect(http('POST', "/cowork/sessions/{$id}/leave", null, 'b')['status'])->toBe(200);
+})->with([
+    ['fancy-cowork.max_body_bytes', 'fancy-cowork.max_body_bytes'],
+    ['fancy-cowork.presence.idle_ms', 'presence.idle_ms'],
+    ['fancy-cowork.presence.empty_ms', 'presence.empty_ms'],
+]);
+
+it('takes package settings as the numeric strings env() gives', function (): void {
+    bindHost();
+    app('config')->set('fancy-cowork.max_body_bytes', '20');
+    app('config')->set('fancy-cowork.presence.idle_ms', '1000');
+    expect(cowork()->maxBodyBytes())->toBe(20);
+    expect(runDoctor()[0])->toBe(0);
+    app('config')->set('fancy-cowork.max_body_bytes', null);
+    expect(cowork()->maxBodyBytes())->toBe(131_072);
+});
+
+it('checks the lifetime of guest tokens and the retry settings', function (): void {
+    bindHost();
+    app('config')->set('fancy-cowork.guest.ttl', 'abc');
+    expect(fn () => app(FancyCowork\GuestTokens::class))->toThrow(InvalidArgumentException::class, '`guest.ttl` must be a number, 0 or more.');
+    [$code, $text] = runDoctor();
+    expect($code)->toBe(1)->and($text)->toContain('`guest.ttl` must be a number');
+
+    app('config')->set('fancy-cowork.guest.ttl', '60');
+    app('config')->set('fancy-cowork.publish.retries', 'abc');
+    [$code, $text] = runDoctor();
+    expect($code)->toBe(1)->and($text)->toContain('`publish.retries` must be a number');
+});
+
+// ---------------------------------------------------------------------
+// Several requests at once
+// ---------------------------------------------------------------------
+
+it('lets processes work on one session at the same time on a SQLite file', function (): void {
+    $file = tempnam(sys_get_temp_dir(), 'cowork');
+    $worker = dirname(__DIR__).'/Support/join-worker.php';
+    try {
+        $id = trim((string) shell_exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($worker).' '.escapeshellarg($file).' starter 0'));
+        expect($id)->toMatch('/^[A-Za-z0-9]+$/');
+        $go = (string) (microtime(true) + 2);
+        $running = [];
+        foreach (range(1, 6) as $n) {
+            $running[] = [proc_open([PHP_BINARY, $worker, $file, "p{$n}", $go, $id], [1 => ['pipe', 'w']], $pipes), $pipes[1]];
+        }
+        $answers = [];
+        foreach ($running as [$process, $out]) {
+            $answers = [...$answers, ...explode(' ', trim((string) stream_get_contents($out)))];
+            proc_close($process);
+        }
+        expect(array_count_values($answers))->toBe(['200' => 60]);
+    } finally {
+        array_map(unlink(...), glob($file.'*') ?: []);
+    }
+});
+
 // ---------------------------------------------------------------------
 // Starters
 // ---------------------------------------------------------------------

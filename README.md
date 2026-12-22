@@ -137,7 +137,7 @@ Anything the config resolver omits takes the default; every limit is configurabl
 | Key | Default | |
 |---|---|---|
 | `consent` | `notify` | `none` admits at once; `notify` admits at once and sets the indicator flag; `accept` refuses every join but the subject's until the subject consents |
-| `subject` | the starter | whose consent `accept` waits for |
+| `subject` | the starter | whose consent `accept` waits for: a ref, as text (cast an integer id) |
 | `control` | `['mode' => 'baton']` | `free` (last writer, revision-guarded), `ranked` (`rank` map or `fn (string $ref): int`, `idleMs` 3000, `scope` `view` (default) or `session`: the mode for mirrored co-work, where a higher rank's intent on ANY view blocks lower ranks everywhere), `baton` (request / grant / release / revoke). No `mode` is `baton` |
 | `routing` | `server` | see below |
 | `limits` | none | `allow` / `deny` rules `{kinds, handles, routes, when}` (deny wins), `mask`, `viewOnly` handle globs |
@@ -146,17 +146,24 @@ Anything the config resolver omits takes the default; every limit is configurabl
 | `maxParticipants` | 16 | |
 
 `when` names a predicate: `Cowork::predicates(['afterHours' => fn ($ctx, array $intent): bool => ...])`.
-A `consent`, `routing`, `control.mode` or `control.scope` that is none of its values throws,
-answered as `500 cowork.host.error`, rather than run with a weaker rule than you meant.
-`php artisan cowork:doctor` checks the config on a sample session, and the tables. `leave`
-and `heartbeat` work whatever the config says.
+A setting that is not what it must be throws, answered as `500 cowork.host.error`, rather
+than run with a weaker rule than you meant: an unknown `consent`, `routing`, `control.mode`
+or `control.scope`, a `subject` that is not text, a limit that is not a finite number of 0
+or more, a `limits`, `rate` or `size` name nobody knows, a rule that is not lists of text.
+`null` is the default everywhere, and no value means "no limit": write a large number. The
+numeric strings `env()` gives are cast. `php artisan cowork:doctor` checks all of this on a
+sample session, the numbers in `config/fancy-cowork.php`, and the tables. `leave` and
+`heartbeat` work whatever the config says.
 
 A `when` naming a predicate you never defined fails closed. In globs `*` is any run of
 characters and everything else is literal. A participant's `route` is kept up to 2048
 characters; a longer one, or one that is not a same-origin path, becomes `/`.
 
-A request body over `fancy-cowork.max_body_bytes` (128 KB) is refused with 413 before it is
-read. Raise it together with `size.appBytes`: it must hold a whole intent.
+A request body over `fancy-cowork.max_body_bytes` (128 KB) is refused with 413 before this
+package decodes it. Raise it together with `size.appBytes`: it must hold a whole intent.
+**Cap bodies at your web server too** (`client_max_body_size` in nginx, `LimitRequestBody` in
+Apache): Laravel decodes a JSON body before any route runs, however long it is, and that
+takes many times its length in memory.
 
 **What a rule covers.** A rule without `kinds` covers the kinds that act on a view: `visit`,
 `scroll`, `field`, `focus`, `click` and `submit`. It never covers `app`, `cursor`,
@@ -234,7 +241,9 @@ so it works for anonymous participants too, and it signs each presence member wi
 `user_id` = the participant's co-work **ref**: one member per person.
 
 Laravel's own `/broadcasting/auth` also gets these channels registered
-(`fancy-cowork.channels`), but it is **not equivalent**: Laravel always sets a presence
+(`fancy-cowork.channels`), but it is **not equivalent**. A ref with a dot in it
+(`jo@example.com`) must use `POST {prefix}/auth`: Laravel's channel patterns stop at a dot,
+so it answers 403 for that person's own channel. And Laravel always sets a presence
 member's `user_id` to the authenticated ACCOUNT (`getAuthIdentifier()`). When two people
 share one account (an admin viewing as someone, "View As"), the presence server merges
 their connections into one member, and `here` / `joining` / `leaving` describe the wrong
@@ -323,7 +332,9 @@ across requests.
 A closed browser never says goodbye, so the server does not wait for one:
 
 - every request from a live participant (same `ref`, same `actingFor`), and every
-  `POST sessions/{id}/heartbeat`, refreshes that participant's `lastSeen`;
+  `POST sessions/{id}/heartbeat`, refreshes that participant's `lastSeen`. A refused request
+  counts too, also when `members` no longer admits them: they can do nothing, but stay
+  listed while their browser keeps asking (the Node package counts accepted requests only);
 - a participant not seen for `presence.idle_ms` is removed, as if it had left (`PeerLeft`
   with `reason: expired`; any baton it held goes back);
 - when the starter is gone the session ends (`SessionEnded`, `reason: starter-left`),

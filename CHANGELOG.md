@@ -47,14 +47,29 @@ starting a session answers `500 cowork.host.error`.
   name gets 403 with the new name in `channel`, and until it uses that it misses
   `cowork.activated`; everything on the session's own channel keeps working. Refs without
   other characters keep their name.
-- **BREAKING: `PusherSignature::sign` signs no channel name with a colon**, or over 164
-  characters (a participant's own channel may be longer); `/broadcasting/auth` through the
-  `fancy-pusher` driver answers 403 for one. What to do: rename a channel of your own that
-  has a colon in it; the Pusher protocol does not allow one.
-- **BREAKING: a request body over 128 KB is refused** (413 `cowork.denied.size`) before it is
-  read or the caller is identified, so an oversized one costs next to no memory. What to
-  do: if your config allows larger intents, raise `fancy-cowork.max_body_bytes`;
-  `cowork:doctor` says when it is too low.
+- **BREAKING: only channel names the Pusher protocol allows are signed**: ASCII letters,
+  digits and `_ - = @ , . ;`, at most 164 characters (a participant's own channel may be
+  longer). 0.5.0 signed any name, so this can reach **your own channels** too: for one with a
+  colon, a space, `+`, `/`, `#` or a letter outside ASCII, `/broadcasting/auth` through the
+  `fancy-pusher` driver now answers 403, and `PusherSignature::sign` throws. What to do:
+  rename such a channel. Pusher itself refuses those names; Reverb takes them, but a colon
+  makes its signature ambiguous.
+- **BREAKING: a request body over 128 KB is refused** (413 `cowork.denied.size`) before the
+  package decodes it or identifies the caller. What to do: if your config allows larger
+  intents, raise `fancy-cowork.max_body_bytes`; `cowork:doctor` says when it is too low.
+  Limit bodies at your web server as well, because Laravel decodes a JSON body before any
+  package can look at its length.
+- **BREAKING: a `subject` that is not text throws** instead of being ignored, which left the
+  consent to the starter. What to do: return a ref, `(string) $user->id` for an integer id.
+  Absent or `null` still means the starter.
+- **BREAKING: a limit that is not a number throws** instead of being no limit at all. This
+  covers every number in `rate` and `size`, `maxParticipants` and `control.idleMs`: each must
+  be finite and 0 or more. `limits`, `rate` and `size` must hold the names they know, `mask`
+  and `viewOnly` lists of text, and `allow` and `deny` lists of rules with known `kinds`. An
+  absent or `null` value is the default, and `env()`'s numeric strings are cast. The same
+  goes for `max_body_bytes`, `presence.idle_ms`, `presence.empty_ms` and `guest.ttl` in
+  `config/fancy-cowork.php`. What to do: run `cowork:doctor`, which names what is wrong. For
+  a limit you want out of the way, write a large number.
 - **BREAKING: a malformed socket id is never signed.** `PusherSignature::sign` throws
   `InvalidArgumentException`, and `/broadcasting/auth` through the `fancy-pusher` driver
   answers 403. `POST {prefix}/auth` already answered 422. What to do: nothing for
@@ -72,6 +87,8 @@ starting a session answers `500 cowork.host.error`.
 
 ### Fixed
 
+- **Several requests for one session at the same time no longer answer 500 ("database is
+  locked") on SQLite.** They take turns, up to the connection's `busy_timeout`. Nothing to do.
 - **BREAKING: the start limit holds when starts arrive together.** The sessions were
   counted before the new one was written, so simultaneous requests all passed. They now
   take turns on a row of `cowork_starters` (one per starter, holding a hash of the ref).
@@ -89,7 +106,8 @@ starting a session answers `500 cowork.host.error`.
 - **`leave` and `heartbeat` work without a valid config**: a typo no longer keeps people in a
   session or expires everyone.
 - **`cowork:doctor` fails** when a table is missing or the config is not valid for a sample
-  session. A config that needs a real session is reported as not checked.
+  session, or a number in `config/fancy-cowork.php` is none. A config that needs a real
+  session is reported as not checked.
 
 ### Added
 
@@ -102,6 +120,9 @@ starting a session answers `500 cowork.host.error`.
 
 ### Changed
 
+- **Docs:** a ref with a dot in it must use `POST {prefix}/auth`; Laravel's
+  `/broadcasting/auth` never matched one. What to do: point Echo's authorizer there if your
+  refs can have a dot, such as an email address.
 - **Docs:** the README and `AGENTS.md` say this package is on the Fancy MCP catalog server, which it is. No code changed; nothing to do.
 
 ## [0.5.0] - 2026-11-24

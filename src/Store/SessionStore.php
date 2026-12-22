@@ -31,7 +31,9 @@ final class SessionStore
 
     /**
      * Run `$work` with the session row locked, so two intents for one session
-     * never read the same state and both commit.
+     * never read the same state and both commit. It begins with an UPDATE that changes
+     * nothing: SQLite ignores `for update`, and a transaction that read first cannot write
+     * once another has written, so it fails at once instead of waiting its turn.
      *
      * @template T
      *
@@ -41,7 +43,9 @@ final class SessionStore
     public function locked(string $id, Closure $work): mixed
     {
         return $this->db()->transaction(function () use ($id, $work): mixed {
-            $this->db()->table('cowork_sessions')->where('id', $id)->lockForUpdate()->value('id');
+            $row = $this->db()->table('cowork_sessions')->where('id', $id);
+            (clone $row)->update(['id' => $id]);
+            $row->lockForUpdate()->value('id');
 
             return $work();
         });

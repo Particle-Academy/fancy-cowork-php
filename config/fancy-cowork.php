@@ -18,9 +18,10 @@ return [
     // Set false to register no routes and drive CoworkManager yourself.
     'routes' => true,
 
-    // The longest request body, in bytes. A longer one is refused with 413 before it is
-    // read or the caller is identified. Raise it with `size.appBytes` or `size.intentBytes`
-    // in your session config: it must hold a whole intent.
+    // The longest request body, in bytes. A longer one is refused with 413 before this
+    // package decodes it or identifies the caller. Laravel decodes a JSON body before any
+    // route runs, so cap bodies at your web server too. Raise this with `size.appBytes` or
+    // `size.intentBytes` in your session config: it must hold a whole intent.
     'max_body_bytes' => 131_072,
 
     // Database connection for the cowork_* tables; null is the default one.

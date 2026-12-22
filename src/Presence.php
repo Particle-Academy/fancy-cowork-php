@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FancyCowork;
 
+use FancyCowork\Engine\Config;
 use FancyCowork\Engine\Engine;
 use FancyCowork\Engine\EngineHost;
 use FancyCowork\Engine\SessionState;
@@ -34,8 +35,8 @@ final class Presence
     public static function fromConfig(array $settings): self
     {
         return new self([
-            'idle_ms' => max(1, (int) ($settings['idle_ms'] ?? 120_000)),
-            'empty_ms' => max(0, (int) ($settings['empty_ms'] ?? 600_000)),
+            'idle_ms' => max(1, (int) Config::number('presence.idle_ms', $settings['idle_ms'] ?? null, 120_000)),
+            'empty_ms' => (int) Config::number('presence.empty_ms', $settings['empty_ms'] ?? null, 600_000),
             'end_when_starter_leaves' => ($settings['end_when_starter_leaves'] ?? true) !== false,
         ]);
     }

@@ -10,6 +10,7 @@ use FancyCowork\Broadcasting\PusherHttpClient;
 use FancyCowork\Console\DoctorCommand;
 use FancyCowork\Console\PruneCommand;
 use FancyCowork\Contracts\CoworkEvent;
+use FancyCowork\Engine\Config;
 use FancyCowork\Store\SessionStore;
 use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -33,7 +34,7 @@ final class CoworkServiceProvider extends ServiceProvider
         $this->app->singleton(CoworkManager::class, fn ($app): CoworkManager => new CoworkManager($app, $app->make(SessionStore::class), $app['events'], $app['config']));
         $this->app->singleton(GuestTokens::class, fn ($app): GuestTokens => GuestTokens::fromAppKey(
             (string) $app['config']->get('app.key'),
-            (int) $app['config']->get('fancy-cowork.guest.ttl', 7200),
+            (int) Config::number('guest.ttl', $app['config']->get('fancy-cowork.guest.ttl'), 7200),
             (string) $app['config']->get('fancy-cowork.guest.header', 'X-Cowork-Guest'),
         ));
     }

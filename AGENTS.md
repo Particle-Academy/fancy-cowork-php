@@ -62,13 +62,19 @@ key; MCP id `fancy-ui`). This package is listed there. Server-side packages are 
   auth runs one person inside another's account, return the PERSON as `ref`.
   Doing anything in a live participant's name with a different `actingFor` answers
   `409 cowork.denied.ref-in-use`, channel auth included.
-- **A misspelt `consent`, `routing`, `control.mode` or `control.scope` throws**, which the
-  routes answer as `500 cowork.host.error`. The exception is reported to your handler.
+- **A setting that is not what it must be throws**, which the routes answer as
+  `500 cowork.host.error`: a misspelt value or name, a `subject` that is not text (cast an
+  integer id), a limit that is not a number. The exception is reported to your handler, and
+  `cowork:doctor` names it. `null` is the default, never "no limit".
 - **A limits rule without `kinds` covers only `visit`, `scroll`, `field`, `focus`, `click`
   and `submit`.** Name `app`, `cursor`, `activity` or `control` to cover those.
 - **Leave before switching account.** A person whose `actingFor` changes while in a session
   is refused until the old participant leaves or expires.
 - **Raising `size.appBytes`?** Raise `fancy-cowork.max_body_bytes` (128 KB) with it.
+- **Cap request bodies at the web server.** Laravel decodes a JSON body before the package
+  can refuse it for its length.
+- **A ref with a dot needs `POST {prefix}/auth`.** Laravel's `/broadcasting/auth` answers 403
+  for that participant's own channel.
 - **Run `php artisan migrate` after an upgrade.** Without the tables of the installed
   version, starting a session answers `500 cowork.host.error`.
 - **No Pusher SDK is needed.** The `fancy-pusher` driver needs neither
