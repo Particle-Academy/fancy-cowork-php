@@ -12,7 +12,8 @@ use Illuminate\Console\Command;
  * `cowork:prune`: run the presence sweep over every open session, for the
  * sessions no request touches (everyone closed their browser). Each request
  * already runs the same sweep on its own session, so this is the backstop:
- * schedule it, e.g. every minute.
+ * schedule it, e.g. every minute. It also forgets who started a session more than an
+ * hour ago (`cowork_starters`, which only the start limit reads).
  *
  *   $schedule->command('cowork:prune')->everyMinute();
  */
@@ -32,6 +33,7 @@ final class PruneCommand extends Command
             $expired += $counts['expired'];
             $ended += $counts['ended'] ? 1 : 0;
         }
+        $cowork->pruneStarters();
         $this->info(sprintf('%d participant(s) expired, %d session(s) ended, %d open session(s) checked.', $expired, $ended, count($ids)));
 
         return self::SUCCESS;

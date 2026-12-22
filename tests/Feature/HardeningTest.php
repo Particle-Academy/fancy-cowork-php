@@ -301,8 +301,8 @@ it('admits a participant to its own channel however many bytes its ref takes', f
     bindHost([$ref]);
     $request = Request::create('/', 'POST');
     cowork()->identify(fn (): array => ['ref' => $ref]);
-    expect(cowork()->authorizeChannel($request, '1.2', "private-cowork.participant.{$ref}")->status)->toBe(200);
-    expect(cowork()->authorizeChannel($request, '1.2', "private-cowork.participant.{$ref}x")->status)->toBe(403);
+    expect(cowork()->authorizeChannel($request, '1.2', CoworkManager::participantChannel($ref))->status)->toBe(200);
+    expect(cowork()->authorizeChannel($request, '1.2', CoworkManager::participantChannel($ref).'x')->status)->toBe(403);
     expect(cowork()->authorizeChannel($request, '1.2', 'private-cowork.participant.')->status)->toBe(403);
 });
 

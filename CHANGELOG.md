@@ -30,6 +30,31 @@ starting a session answers `500 cowork.host.error`.
     422). What to do: leave it out where you have none.
   - A `route` over 2048 characters is stored as `/`. What to do: nothing, unless your
     paths are that long.
+- **BREAKING: a route rule covers every spelling of a path.** A visit whose path has a `.`
+  or `..` part, escaped or not, is refused (`cowork.denied.origin`, 422), and a `route` like
+  that is stored as `/`. `routes` globs treat an escaped character and the character itself,
+  and `//` and `/`, as the same. What to do: send the path the browser shows
+  (`location.pathname`); check any `routes` glob that relied on an escaped spelling being
+  different.
+- **BREAKING: a rule that names `app`, `cursor`, `activity` or `control` in `kinds` now
+  applies.** It was ignored. A rule without `kinds` covers what it did: the kinds that act on
+  a view. What to do: read your `limits` rules that name one of the four. An `allow` rule
+  naming one now limits that kind to what your allow rules match.
+- **BREAKING: a participant's own channel has a new name when its ref has other characters
+  than letters, digits and `_@,.;-`.** `user:1` is now
+  `private-cowork.participant.user=3A1`, so the signature for one person's channel can never
+  serve for another's. What to do: subscribe to the `channel` that a start or request now answers with. An old client asking for the old
+  name gets 403 with the new name in `channel`, and until it uses that it misses
+  `cowork.activated`; everything on the session's own channel keeps working. Refs without
+  other characters keep their name.
+- **BREAKING: `PusherSignature::sign` signs no channel name with a colon**, or over 164
+  characters (a participant's own channel may be longer); `/broadcasting/auth` through the
+  `fancy-pusher` driver answers 403 for one. What to do: rename a channel of your own that
+  has a colon in it; the Pusher protocol does not allow one.
+- **BREAKING: a request body over 128 KB is refused** (413 `cowork.denied.size`) before it is
+  read or the caller is identified, so an oversized one costs next to no memory. What to
+  do: if your config allows larger intents, raise `fancy-cowork.max_body_bytes`;
+  `cowork:doctor` says when it is too low.
 - **BREAKING: a malformed socket id is never signed.** `PusherSignature::sign` throws
   `InvalidArgumentException`, and `/broadcasting/auth` through the `fancy-pusher` driver
   answers 403. `POST {prefix}/auth` already answered 422. What to do: nothing for
@@ -57,13 +82,23 @@ starting a session answers `500 cowork.host.error`.
   before. What to do: nothing, unless a receiver of yours expects `[]` where `{}` was
   sent. An intent with a key that starts with a NUL character, which PHP cannot keep in
   an object, is now refused with 422.
-- A participant is admitted to its own `private-cowork.participant.{ref}` channel however
-  many bytes its ref takes. The limit is 256 characters, as for every ref.
+- A participant is admitted to its own channel however many bytes its ref takes. The limit
+  is 256 characters, as for every ref.
+- **A `500 cowork.host.error` is reported** to your application's exception handler. Before,
+  nothing said why. Nothing to do.
+- **`leave` and `heartbeat` work without a valid config**: a typo no longer keeps people in a
+  session or expires everyone.
+- **`cowork:doctor` fails** when a table is missing or the config is not valid for a sample
+  session. A config that needs a real session is reported as not checked.
 
 ### Added
 
-- `CoworkManager::intent()` takes an optional fourth argument, the intent as it is to be
-  relayed, and `PipelineContext` has it as `received`. `PusherSignature::isSocketId()`.
+- `CoworkManager::intent()` takes an optional fourth argument, a function that gives the
+  intent as it is to be relayed, and `PipelineContext` has it as `received()`.
+  `PusherSignature::isSocketId()` and `isChannel()`.
+- `CoworkManager::participantChannel()`, and `channel` in the answer to `POST sessions`.
+- `cowork:prune` also deletes the `cowork_starters` rows of people whose last start was
+  more than an hour ago.
 
 ### Changed
 

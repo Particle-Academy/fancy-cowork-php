@@ -28,11 +28,14 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   SQLite ignores `for update`.
 - `src/Http/CoworkController.php` + `routes/cowork.php`: thin HTTP face. `received` keeps
   the JSON objects an array would turn into a list (`{}`), so what is relayed, and measured
-  (`PipelineContext::$received`), is what came in. Hosts still get arrays.
+  (`PipelineContext::received()`), is what came in. Hosts still get arrays. It is a second
+  decoding, so it runs only once a member may send the intent. A body over
+  `max_body_bytes` is refused by its length, before any decoding.
 - `src/Events/*` + `src/Contracts/CoworkEvent.php`: the eight audit events.
   `src/Audit/AuditRecorder.php`: the optional `cowork_audit` writer.
 - `src/GuestTokens.php`: optional signed guest-token `identify` resolver.
-- `src/PusherSignature.php`: Pusher-protocol channel signature.
+- `src/PusherSignature.php`: Pusher-protocol channel signature. Never sign a name with a
+  colon: a client may send `channel_data` for a private channel.
 - `src/Broadcasting/`: the `fancy-pusher` broadcast driver. `PusherProtocol` (HTTP API
   request signature), `PusherHttpClient` (`POST /apps/{id}/events` over Laravel's HTTP
   client: 10 KB limit, 100-channel chunks, sender socket excluded), `PusherBroadcaster`
@@ -69,6 +72,8 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   (an additive migration; null counts from `joined_at`).
 - `conformance/cowork-v1.json`: the shared fixtures, byte-identical with fancy-cowork-js
   and agent-integrations, pinned by SHA-256 in `tests/Support/Fixtures.php`.
+- `conformance/cowork-limits-v1.json`: urls, route rules, which kinds a rule covers, and
+  channel names. Byte-identical in the PHP, Node, browser and Python packages.
 - `tests/sabotage.php`: breaks one clause at a time; every mutation must be caught.
 
 ## Invariants a change must keep
@@ -88,8 +93,7 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   at once, the SHA-256 re-pinned in each. The contract is section 11 of
   `.ai/plans/human-cobrowse-and-chat.md` in the envelope.
 - **Known divergences from the JS leg:** string lengths are counted in code points here
-  and in UTF-16 units there (they differ only above U+FFFF); a non-ref `follow` target is
-  `422 cowork.invalid.intent` here; the PHP leg signs channel auth itself (`POST
+  and in UTF-16 units there (they differ only above U+FFFF); the PHP leg signs channel auth itself (`POST
   {prefix}/auth`), where the JS leg returns the member payload for the host to sign.
 
 ## Commands

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace FancyCowork\Http;
 
+use Closure;
 use FancyCowork\CoworkManager;
+use FancyCowork\CoworkResponse;
+use FancyCowork\Engine\Reasons;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use stdClass;
@@ -20,7 +23,7 @@ final class CoworkController
 
     public function create(Request $request): JsonResponse
     {
-        return $this->cowork->create($request, self::body($request))->toResponse();
+        return $this->withBody($request, fn (array $body): CoworkResponse => $this->cowork->create($request, $body));
     }
 
     public function show(Request $request, string $session): JsonResponse
@@ -30,12 +33,12 @@ final class CoworkController
 
     public function activate(Request $request, string $session): JsonResponse
     {
-        return $this->cowork->activate($request, $session, self::body($request))->toResponse();
+        return $this->withBody($request, fn (array $body): CoworkResponse => $this->cowork->activate($request, $session, $body));
     }
 
     public function join(Request $request, string $session): JsonResponse
     {
-        return $this->cowork->join($request, $session, self::body($request))->toResponse();
+        return $this->withBody($request, fn (array $body): CoworkResponse => $this->cowork->join($request, $session, $body));
     }
 
     public function consent(Request $request, string $session): JsonResponse
@@ -60,24 +63,32 @@ final class CoworkController
 
     public function follow(Request $request, string $session): JsonResponse
     {
-        return $this->cowork->follow($request, $session, self::body($request))->toResponse();
+        return $this->withBody($request, fn (array $body): CoworkResponse => $this->cowork->follow($request, $session, $body));
     }
 
     public function intent(Request $request, string $session): JsonResponse
     {
-        $received = self::received($request);
-        if ($received === false) {
-            return $this->cowork->intent($request, $session, [])->toResponse();
-        }
-
-        return $this->cowork->intent($request, $session, self::body($request), $received)->toResponse();
+        return $this->withBody($request, fn (array $body): CoworkResponse => $this->cowork->intent($request, $session, $body, fn (): array|false|null => self::received($request)));
     }
 
     public function auth(Request $request): JsonResponse
     {
-        $body = self::body($request);
+        return $this->withBody($request, fn (array $body): CoworkResponse => $this->cowork->authorizeChannel($request, $body['socket_id'] ?? null, $body['channel_name'] ?? null));
+    }
 
-        return $this->cowork->authorizeChannel($request, $body['socket_id'] ?? null, $body['channel_name'] ?? null)->toResponse();
+    /**
+     * Read the body, unless it is over `fancy-cowork.max_body_bytes`: decoding takes many
+     * times its length in memory, and nobody has been identified yet.
+     *
+     * @param  Closure(array<string, mixed>): CoworkResponse  $handle
+     */
+    private function withBody(Request $request, Closure $handle): JsonResponse
+    {
+        if (strlen((string) $request->getContent()) > $this->cowork->maxBodyBytes()) {
+            return CoworkResponse::refuse(413, Reasons::SIZE)->toResponse();
+        }
+
+        return $handle(self::body($request))->toResponse();
     }
 
     /**

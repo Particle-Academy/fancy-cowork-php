@@ -7,6 +7,7 @@ namespace FancyCowork\Store;
 use Closure;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\ConnectionResolverInterface;
+use RuntimeException;
 
 /**
  * Engine session state <-> `cowork_sessions` + `cowork_participants`, through
@@ -50,7 +51,8 @@ final class SessionStore
      * Run `$work` with one starter's row locked, so two starts by the same ref never
      * count the same sessions and both go in. The row is made first, outside the
      * transaction, and locked by an UPDATE: SQLite ignores `for update`, and an insert
-     * inside would let two starters' transactions deadlock on MySQL.
+     * inside would let two starters' transactions deadlock on MySQL. A row pruned in
+     * between is made again.
      *
      * @template T
      *
@@ -60,13 +62,33 @@ final class SessionStore
     public function lockedStarter(string $ref, int $now, Closure $work): mixed
     {
         $id = hash('sha256', $ref);
-        $this->db()->table('cowork_starters')->insertOrIgnore(['id' => $id, 'last_start_ms' => $now]);
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->db()->table('cowork_starters')->insertOrIgnore(['id' => $id, 'last_start_ms' => $now]);
+            $done = $this->db()->transaction(function () use ($id, $now, $work): ?array {
+                $row = $this->db()->table('cowork_starters')->where('id', $id);
+                (clone $row)->update(['last_start_ms' => $now]);
 
-        return $this->db()->transaction(function () use ($id, $now, $work): mixed {
-            $this->db()->table('cowork_starters')->where('id', $id)->update(['last_start_ms' => $now]);
+                return $row->lockForUpdate()->exists() ? [$work()] : null;
+            });
+            if ($done !== null) {
+                return $done[0];
+            }
+        }
+        throw new RuntimeException('fancy-cowork: could not lock the row of a starter.');
+    }
 
-            return $work();
-        });
+    /** Forget the starters whose last start was before `$before` (ms). */
+    public function pruneStarters(int $before): int
+    {
+        return $this->db()->table('cowork_starters')->where('last_start_ms', '<', $before)->delete();
+    }
+
+    /** @return list<string> the tables this package needs and the database does not have */
+    public function missingTables(): array
+    {
+        $schema = $this->db()->getSchemaBuilder();
+
+        return array_values(array_filter(['cowork_sessions', 'cowork_participants', 'cowork_starters'], static fn (string $table): bool => ! $schema->hasTable($table)));
     }
 
     /** @return array<string, mixed>|null */
@@ -118,9 +140,9 @@ final class SessionStore
      * Insert a new session, or bring an existing one in line with `$state`.
      *
      * @param  array<string, mixed>  $state
-     * @param  array<string, mixed>  $config  a JSON-safe snapshot, kept for re-sync and audit
+     * @param  array<string, mixed>|null  $config  a JSON-safe snapshot, kept for re-sync and audit; null keeps the stored one
      */
-    public function write(array $state, array $config, int $now): void
+    public function write(array $state, ?array $config, int $now): void
     {
         $db = $this->db();
         $values = [
@@ -128,7 +150,7 @@ final class SessionStore
             'starter' => $state['starter'],
             'consented' => $state['consented'],
             'revision' => $state['revision'],
-            'config' => json_encode($config, JSON_THROW_ON_ERROR),
+            ...($config === null ? [] : ['config' => json_encode($config, JSON_THROW_ON_ERROR)]),
             'control' => self::encodeMap($state['control']),
             'last' => self::encodeMap($state['last']),
             'rate' => self::encodeMap($state['rate']),

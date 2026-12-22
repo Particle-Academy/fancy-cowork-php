@@ -110,7 +110,7 @@ final class Engine
      * Run one intent through validation, the session gate and the middleware stack.
      *
      * @param  array<string, mixed>  $state
-     * @param  array{from: string, actingFor?: string|null, envelope: mixed, intent: mixed, now: int, received?: array<string, mixed>|null}  $input
+     * @param  array{from: string, actingFor?: string|null, envelope: mixed, intent: mixed, now: int, received?: (\Closure(): (array<string, mixed>|false|null))|null}  $input
      */
     public static function evaluateIntent(EngineHost $host, array $state, array $input): Result
     {
@@ -133,6 +133,10 @@ final class Engine
         $decision = Pipeline::run(Pipeline::resolve($host->middleware), $ctx, $intent);
         if ($decision['allow'] !== true) {
             return self::refused($state, $decision);
+        }
+        // Asked again for a stack without `payloadSize`: what cannot be relayed is not accepted.
+        if ($ctx->received() === false) {
+            return self::refused($state, Reasons::refuse(Reasons::INVALID, 422));
         }
 
         $events = $ctx->events;

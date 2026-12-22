@@ -98,6 +98,15 @@ an intent, the session's channel) with a different `actingFor` (none counts as a
 answers `409 cowork.denied.ref-in-use`, and nothing is merged. The package records
 `actingFor` on every event and never interprets it.
 
+Two things are not refused, and are safe: reading the session (`GET sessions/{id}`) changes nothing and
+asks `members` about the caller as they are now, `actingFor` included; and the participant's
+own private channel belongs to the `ref`, which is the same person, and only carries the id
+of a session they asked for, which `members` still guards.
+
+**Leave before switching account.** Someone whose `actingFor` changes during a session is a
+second identity from then on: call `leave` before the switch, or they get this 409 until the
+old participant expires.
+
 ```php
 
 Cowork::members(fn (Session $session, Participant $p): bool => /* may $p be in $session? */ true);
@@ -117,8 +126,9 @@ Cowork::config(fn (Session $session): array => [
 
 **Only a literal `true` (or `['allow' => true]`) allows.** Anything else, including a
 truthy `1` or `'yes'`, refuses. Return `['allow' => false, 'reason' => 'yours.reason']` to
-name your own refusal. A resolver that throws answers `500 cowork.host.error` and nothing
-is written.
+name your own refusal. A resolver that throws answers `500 cowork.host.error`, nothing is
+written, and the exception goes to your application's exception handler, as with
+`report()`.
 
 ### Config
 
@@ -138,10 +148,29 @@ Anything the config resolver omits takes the default; every limit is configurabl
 `when` names a predicate: `Cowork::predicates(['afterHours' => fn ($ctx, array $intent): bool => ...])`.
 A `consent`, `routing`, `control.mode` or `control.scope` that is none of its values throws,
 answered as `500 cowork.host.error`, rather than run with a weaker rule than you meant.
+`php artisan cowork:doctor` checks the config on a sample session, and the tables. `leave`
+and `heartbeat` work whatever the config says.
 
 A `when` naming a predicate you never defined fails closed. In globs `*` is any run of
 characters and everything else is literal. A participant's `route` is kept up to 2048
 characters; a longer one, or one that is not a same-origin path, becomes `/`.
+
+A request body over `fancy-cowork.max_body_bytes` (128 KB) is refused with 413 before it is
+read. Raise it together with `size.appBytes`: it must hold a whole intent.
+
+**What a rule covers.** A rule without `kinds` covers the kinds that act on a view: `visit`,
+`scroll`, `field`, `focus`, `click` and `submit`. It never covers `app`, `cursor`,
+`activity` or `control`: name one of those in `kinds` and the rule applies to it, `allow`
+rules too. `handles` reads an activity's handle and a cursor's anchor. `routes` reads where
+a visit goes, where a cursor is, and otherwise the page of the view, or of the sender when
+there is no view.
+
+**How `routes` compares.** A path and its escaped spelling are one path, so `/admin*` also
+covers `/%61dmin`; `%2F` counts as `/` and `//` as `/`. The case of letters counts: `/Admin`
+is another path. If your server ignores case, list both. A visit to a path with a `.` or
+`..` part, escaped or not, is refused (`cowork.denied.origin`, 422), because a browser opens
+another page than the one written. Rules are for the shared view: your own server still
+decides who may load a page.
 
 ### Middleware
 
@@ -165,9 +194,9 @@ Under `fancy-cowork.prefix` (`cowork`), behind `fancy-cowork.middleware` (`['web
 
 | | |
 |---|---|
-| `POST sessions` | `{mode: start\|request, route?}`: start a live session (ability `start`) or a requested one (ability `request`); 201 |
+| `POST sessions` | `{mode: start\|request, route?}`: start a live session (ability `start`) or a requested one (ability `request`); 201 `{session, channel}`, where `channel` is the caller's own private channel |
 | `GET sessions/{id}` | re-sync after a reconnect: state, revision, views, control |
-| `POST sessions/{id}/activate` | a requested session goes live (ability `activate`); the requester hears on `private-cowork.participant.{ref}` |
+| `POST sessions/{id}/activate` | a requested session goes live (ability `activate`); the requester hears on that `channel` |
 | `POST sessions/{id}/join` / `leave` / `consent` / `end` | |
 | `POST sessions/{id}/follow` | `{target: ref\|null}` (ability `follow`) |
 | `POST sessions/{id}/intents` | `{intent, view?, revision?, to?, id?}`: the pipeline, then a broadcast to everyone else; 202 |
@@ -176,7 +205,8 @@ Under `fancy-cowork.prefix` (`cowork`), behind `fancy-cowork.middleware` (`['web
 
 An intent is relayed as it came: `{}` stays an object. Middleware and policies get PHP
 arrays, where `{}` and `[]` are both `[]`. A host that calls `Cowork::intent()` itself
-passes the kept form as the fourth argument, or leaves it out to relay its arrays.
+passes a function that gives the kept form as the fourth argument, or leaves it out to
+relay its arrays.
 
 Refusals are `{reason, blockedUntil?}` with 401 / 403 / 404 / 409 / 410 / 413 / 422 / 429 /
 500. Every response is `Cache-Control: no-store`.
@@ -193,8 +223,12 @@ Refusals are `{reason, blockedUntil?}` with 401 / 403 / 404 / 409 / 410 / 413 / 
   between.
 
 Channels: `presence-cowork.session.{id}` (identify + `members()` + a live participant; the
-member payload comes from the server) and `private-cowork.participant.{ref}` (only that
-ref). **Authorize them with `POST {prefix}/auth`** (default `/cowork/auth`; point Echo's
+member payload comes from the server) and the participant's own, which `POST sessions`
+answers with as `channel`: use that rather than building it. It is
+`private-cowork.participant.` and the ref, with every character other than letters, digits
+and `_@,.;-` written as `=` and hex (`user:1` is `user=3A1`);
+`CoworkManager::participantChannel()` builds it. A hosted Pusher service takes channel names
+up to 164 characters, so keep refs shorter than that there. **Authorize them with `POST {prefix}/auth`** (default `/cowork/auth`; point Echo's
 authorizer at it for `cowork.*` channels). It asks your `identify`, not a Laravel guard,
 so it works for anonymous participants too, and it signs each presence member with
 `user_id` = the participant's co-work **ref**: one member per person.
@@ -229,8 +263,9 @@ acts on. They can travel two ways, chosen in the browser (agent-integrations'
 ```
 
 They run the same pipeline: `authorize` is asked `intent:cursor` / `intent:activity`,
-and the size limit applies. They need no view or revision, are never subject to
-limits, masking or control, and change no state. **A cursor spends only its own
+and the size limit applies. They need no view or revision, are never subject to masking
+or control, and change no state. Only a `limits` rule that names `cursor` or `activity` in
+`kinds` applies to them. **A cursor spends only its own
 bucket**, `rate.cursorsPerSecond` (default 10, host-configurable), so cursors never
 starve the intents; `activity` spends the ordinary intent budget. An activity carries a
 handle and never a value, so it is allowed even on a masked field.
@@ -296,7 +331,8 @@ A closed browser never says goodbye, so the server does not wait for one:
 - a session with nobody in it for `presence.empty_ms` ends (`reason: empty`).
 
 This runs on every read and write of a session, inside its row lock, so it needs no
-scheduler. For sessions nobody touches, schedule the backstop:
+scheduler. For sessions nobody touches, schedule the backstop, which also clears old rows
+of `cowork_starters`:
 
 ```php
 $schedule->command('cowork:prune')->everyMinute();

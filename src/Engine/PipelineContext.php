@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FancyCowork\Engine;
 
+use Closure;
+
 /**
  * What every middleware sees: the session as it stands, the server-verified
  * sender, the envelope, the target view and the config. `events` collects audit
@@ -18,7 +20,7 @@ final class PipelineContext
      * @param  array<string, mixed>  $session
      * @param  array<string, mixed>  $envelope
      * @param  array<string, mixed>  $config
-     * @param  array<string, mixed>|null  $received  the intent as it is relayed, with the JSON objects an array cannot hold; null when the host passed arrays
+     * @param  (Closure(): (array<string, mixed>|false|null))|null  $relayed
      */
     public function __construct(
         public readonly array $session,
@@ -29,6 +31,18 @@ final class PipelineContext
         public readonly array $config,
         public readonly int $now,
         public readonly EngineHost $host,
-        public readonly ?array $received = null,
+        private readonly ?Closure $relayed = null,
     ) {}
+
+    /**
+     * The intent as it is relayed, with the JSON objects an array cannot hold. Null when the
+     * host passed arrays, false when it cannot be relayed as it came. Read only when asked
+     * for: it takes a second decoding of the body.
+     *
+     * @return array<string, mixed>|false|null
+     */
+    public function received(): array|false|null
+    {
+        return $this->relayed === null ? null : ($this->relayed)();
+    }
 }

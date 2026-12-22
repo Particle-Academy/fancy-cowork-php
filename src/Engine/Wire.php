@@ -68,10 +68,47 @@ final class Wire
         return substr($url, 0, strcspn($url, '?#'));
     }
 
-    /** A relative same-origin path: `/`, not `//` or `/\`, no backslash, whitespace or control character. */
+    /**
+     * A path with a `.` or `..` part, plain or encoded. A browser resolves those before it
+     * opens the address, so the path a rule read would not be the page that opens. An encoded
+     * slash or backslash separates parts too: some servers decode one before they route.
+     */
+    public static function hasDotSegment(string $url): bool
+    {
+        $path = str_ireplace(['%2e', '%2f', '%5c', '\\'], ['.', '/', '/', '/'], self::routeOf($url));
+        foreach (explode('/', $path) as $part) {
+            if (in_array(substr($part, 0, strcspn($part, ';')), ['.', '..'], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * One spelling per path, for comparing a route with a rule: a character and its escape
+     * are the same, `%2f` is `/`, `//` is `/`, and hex digits are upper case. The case of
+     * letters is kept, because paths are case-sensitive. In a rule, `*` stays the wildcard.
+     */
+    public static function canonicalRoute(string $route, bool $rule = false): string
+    {
+        // Byte by byte, without /u: every byte that is not plain ASCII becomes its escape.
+        $canonical = (string) preg_replace_callback('#%([0-9A-Fa-f]{2})|[^A-Za-z0-9._~/-]#', static function (array $match) use ($rule): string {
+            if (! isset($match[1])) {
+                return $rule && $match[0] === '*' ? '*' : sprintf('%%%02X', ord($match[0]));
+            }
+            $char = chr((int) hexdec($match[1]));
+
+            return preg_match('#^[A-Za-z0-9._~/-]$#D', $char) === 1 ? $char : strtoupper($match[0]);
+        }, $route);
+
+        return (string) preg_replace('#/{2,}#', '/', $canonical);
+    }
+
+    /** A relative same-origin path: `/`, not `//` or `/\`, no backslash, whitespace, control character or `.`/`..` part. */
     public static function isSameOriginPath(string $url): bool
     {
-        if (! str_starts_with($url, '/') || str_starts_with($url, '//') || str_contains($url, '\\')) {
+        if (! str_starts_with($url, '/') || str_starts_with($url, '//') || str_contains($url, '\\') || self::hasDotSegment($url)) {
             return false;
         }
 
@@ -137,8 +174,8 @@ final class Wire
     public static function handleOf(array $intent): ?string
     {
         return match ($intent['kind']) {
-            'field', 'focus', 'click', 'submit' => $intent['handle'],
-            'scroll' => $intent['anchor'] ?? null,
+            'field', 'focus', 'click', 'submit', 'activity' => $intent['handle'],
+            'scroll', 'cursor' => $intent['anchor'] ?? null,
             default => null,
         };
     }

@@ -157,7 +157,10 @@ final class Pipeline
     {
         $size = $ctx->config['size'];
         // What is measured is what is relayed: the intent with its JSON objects kept.
-        $relayed = $ctx->received ?? $intent;
+        $relayed = $ctx->received() ?? $intent;
+        if ($relayed === false) {
+            return Reasons::refuse(Reasons::INVALID, 422);
+        }
         if ($intent['kind'] === 'app') {
             if (Wire::jsonBytes($relayed['payload']) > $size['appBytes']) {
                 return Reasons::refuse(Reasons::SIZE, 413);
@@ -195,6 +198,21 @@ final class Pipeline
     }
 
     /**
+     * The route a rule reads: where a visit goes, where a cursor is, else where the view
+     * (or, without one, the sender) is.
+     *
+     * @param  array<string, mixed>  $intent
+     */
+    private static function ruleRoute(PipelineContext $ctx, array $intent): string
+    {
+        return match ($intent['kind']) {
+            'visit' => Wire::routeOf($intent['url']),
+            'cursor' => Wire::routeOf($intent['route']),
+            default => (string) ($ctx->session['participants'][$ctx->view ?? $ctx->from]['route'] ?? ''),
+        };
+    }
+
+    /**
      * One limits rule against one intent. `null` = not applicable (a criterion it
      * names has no value on this intent), else whether it matches. An undefined
      * predicate fails closed: it matches a deny rule and misses an allow rule.
@@ -215,10 +233,13 @@ final class Pipeline
             return false;
         }
         if (array_key_exists('routes', $rule)) {
-            $route = $intent['kind'] === 'visit'
-                ? Wire::routeOf($intent['url'])
-                : (string) ($ctx->session['participants'][$ctx->view]['route'] ?? '');
-            if (! Glob::any((array) $rule['routes'], $route)) {
+            $route = self::ruleRoute($ctx, $intent);
+            // Nobody can say which page a path with `..` means: it matches a deny rule and misses an allow rule.
+            if (Wire::hasDotSegment($route)) {
+                if (! $isDeny) {
+                    return false;
+                }
+            } elseif (! Glob::any(array_map(static fn (string $glob): string => Wire::canonicalRoute($glob, true), array_filter((array) $rule['routes'], is_string(...))), Wire::canonicalRoute($route))) {
                 return false;
             }
         }
@@ -239,16 +260,17 @@ final class Pipeline
 
     private static function limits(PipelineContext $ctx, array $intent, Closure $next): array
     {
-        if (! Wire::isViewKind($intent['kind'])) {
-            return $next();
-        }
-        foreach ($ctx->config['limits']['deny'] as $rule) {
+        // A rule covers the kinds that act on a view. `app`, `cursor`, `activity` and `control`
+        // are covered only by a rule that names them.
+        $covers = static fn (mixed $rule): bool => Wire::isViewKind($intent['kind'])
+            || in_array($intent['kind'], (array) (((array) $rule)['kinds'] ?? []), true);
+        foreach (array_filter($ctx->config['limits']['deny'], $covers) as $rule) {
             if (self::ruleMatches((array) $rule, $ctx, $intent, true) === true) {
                 return Reasons::refuse(Reasons::LIMIT, 403);
             }
         }
         $applicable = false;
-        foreach ($ctx->config['limits']['allow'] as $rule) {
+        foreach (array_filter($ctx->config['limits']['allow'], $covers) as $rule) {
             $result = self::ruleMatches((array) $rule, $ctx, $intent, false);
             if ($result === null) {
                 continue;

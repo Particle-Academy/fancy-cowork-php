@@ -21,6 +21,7 @@ use Illuminate\Broadcasting\BroadcastException;
 use Illuminate\Contracts\Broadcasting\Factory as BroadcastFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -64,7 +65,10 @@ final class CoworkManager
 
     private const string SESSION_CHANNEL = '/^presence-cowork\.session\.([A-Za-z0-9_-]{1,64})$/D';
 
-    private const string PARTICIPANT_CHANNEL = 'private-cowork.participant.';
+    private const string PARTICIPANT_PREFIX = 'private-cowork.participant.';
+
+    /** How long a starter's row is kept: well past the minute the start limit looks back. */
+    private const int STARTER_MS = 3_600_000;
 
     public function __construct(
         private readonly Container $container,
@@ -165,6 +169,47 @@ final class CoworkManager
         return array_map(static fn (mixed $entry): string => is_string($entry) ? $entry : 'host', $this->stack);
     }
 
+    /**
+     * The config as it answers for a session nobody is in, for `cowork:doctor`: the config,
+     * a message when it is not valid, or what the resolver threw (it may need a real session).
+     *
+     * @return array<string, mixed>|string|Throwable
+     */
+    public function sampleConfig(): array|string|Throwable
+    {
+        try {
+            $input = $this->config === null ? [] : ($this->config)(Session::fromState(SessionState::create('doctor', 'live', 'doctor', [], $this->now())));
+        } catch (Throwable $e) {
+            return $e;
+        }
+        try {
+            return self::checkedConfig($input);
+        } catch (Throwable $e) {
+            return $e->getMessage();
+        }
+    }
+
+    /** The longest request body the routes read, in bytes. */
+    public function maxBodyBytes(): int
+    {
+        return (int) $this->settings->get('fancy-cowork.max_body_bytes', 131_072);
+    }
+
+    /**
+     * The private channel of one participant, where the server says a requested session went
+     * live. Letters, digits and `_@,.;-` stand as they are; every other character of the ref
+     * is `=` and two hex digits per UTF-8 byte, so `user:1` is `user=3A1`. Two refs never
+     * share a name, and a name never holds a colon.
+     */
+    public static function participantChannel(string $ref): string
+    {
+        if (! Wire::isRef($ref)) {
+            throw new InvalidArgumentException('Invalid ref.');
+        }
+
+        return self::PARTICIPANT_PREFIX.preg_replace_callback('/[^A-Za-z0-9_@,.;-]/', static fn (array $byte): string => sprintf('=%02X', ord($byte[0])), $ref);
+    }
+
     // -------------------------------------------------------------------
     // Handlers
     // -------------------------------------------------------------------
@@ -237,7 +282,7 @@ final class CoworkManager
             $events[] = ['type' => 'PeerJoined', 'session' => $state['id'], 'ref' => $who->ref, ...$actor, 'at' => $at];
             $this->emit($events);
 
-            return new CoworkResponse(201, ['session' => self::publicSession($state, $config)]);
+            return new CoworkResponse(201, ['session' => self::publicSession($state, $config), 'channel' => self::participantChannel($who->ref)]);
         });
     }
 
@@ -290,7 +335,7 @@ final class CoworkManager
     {
         return $this->onSession($request, $id, fn (EngineHost $host, array $state, Participant $who): Result => Engine::evaluateActivate($host, $state, $this->opInput($who, $body['route'] ?? null)),
             function (Result $result, array $config): CoworkResponse {
-                $this->broadcast(self::PARTICIPANT_CHANNEL.$result->state['starter'], 'cowork.activated', ['session' => $result->state['id']]);
+                $this->broadcast(self::participantChannel((string) $result->state['starter']), 'cowork.activated', ['session' => $result->state['id']]);
                 $this->broadcast('presence-cowork.session.'.$result->state['id'], 'cowork.session', self::publicSession($result->state, $config));
 
                 return new CoworkResponse(200, ['session' => self::publicSession($result->state, $config)]);
@@ -336,6 +381,12 @@ final class CoworkManager
         }, static fn (): CoworkResponse => new CoworkResponse(204, []), needsConfig: false);
     }
 
+    /** Forget the starters of more than an hour ago; `cowork:prune` runs it. */
+    public function pruneStarters(): int
+    {
+        return $this->store->pruneStarters($this->now() - self::STARTER_MS);
+    }
+
     /**
      * Expire one session's idle participants and end it if abandoned, with no
      * request in hand: what `cowork:prune` runs for every open session.
@@ -352,7 +403,7 @@ final class CoworkManager
             $now = $this->now();
             $swept = $this->presence()->expire($state, $now, $this->store->lastLeftAt($id));
             if ($swept['state'] !== $state) {
-                $this->store->write($swept['state'], self::snapshot($this->configOrDefault($state)), $now);
+                $this->store->write($swept['state'], self::snapshot($this->configOrNull($state)), $now);
             }
 
             return [['expired' => $swept['expired'], 'ended' => $swept['ended']], $swept['events']];
@@ -378,18 +429,25 @@ final class CoworkManager
      * presence channel. The sender comes from `identify`; nothing in the body
      * can set it.
      *
-     * `$received` is the same intent as it is to be relayed, with the JSON objects a PHP
-     * array cannot hold (`{}`) kept as objects: what the routes pass. Without it, what is
-     * in `$body` is relayed. Middleware and policies see `$body`'s arrays either way.
+     * `$received` gives the same intent as it is to be relayed, with the JSON objects a PHP
+     * array cannot hold (`{}`) kept as objects: what the routes pass. It is called at most
+     * once, and only for a member who may send the intent; `false` refuses it. Without it,
+     * what is in `$body` is relayed. Middleware and policies see `$body`'s arrays either way.
      *
      * @param  array<string, mixed>  $body  intent, view, revision, to, id, socketId
-     * @param  array<string, mixed>|null  $received
+     * @param  (Closure(): (array<string, mixed>|false|null))|null  $received
      */
-    public function intent(Request $request, string $id, array $body, ?array $received = null): CoworkResponse
+    public function intent(Request $request, string $id, array $body, ?Closure $received = null): CoworkResponse
     {
         $envelope = [];
+        $built = null;
+        $relayed = $received === null ? null : static function () use ($received, &$built): array|false|null {
+            $built ??= [$received()];
 
-        return $this->onSession($request, $id, function (EngineHost $host, array $state, Participant $who) use ($body, $received, &$envelope): Result {
+            return $built[0];
+        };
+
+        return $this->onSession($request, $id, function (EngineHost $host, array $state, Participant $who) use ($body, $relayed, &$envelope): Result {
             $at = $this->now();
             $envelope = [
                 'id' => is_string($body['id'] ?? null) && preg_match(self::SESSION_ID, $body['id']) === 1 ? $body['id'] : Ulid::generate($at),
@@ -408,13 +466,13 @@ final class CoworkManager
                 'actingFor' => $who->actingFor,
                 'envelope' => $envelope,
                 'intent' => $body['intent'] ?? null,
-                'received' => $received,
+                'received' => $relayed,
                 'now' => $at,
             ]);
-        }, function (Result $result) use ($request, $id, $body, $received, &$envelope): CoworkResponse {
+        }, function (Result $result) use ($request, $id, $body, $relayed, &$envelope): CoworkResponse {
             $socket = $request->header('X-Socket-ID') ?? ($body['socketId'] ?? null);
             $socket = is_string($socket) && preg_match('/^\d+\.\d+$/D', $socket) === 1 ? $socket : null;
-            $this->broadcast("presence-cowork.session.{$id}", 'cowork.intent', [...$envelope, 'intent' => $received ?? $body['intent']], $socket);
+            $this->broadcast("presence-cowork.session.{$id}", 'cowork.intent', [...$envelope, 'intent' => ($relayed === null ? null : $relayed()) ?? $body['intent']], $socket);
 
             return new CoworkResponse(202, ['id' => $envelope['id'], 'revision' => $result->state['revision']]);
         });
@@ -423,7 +481,7 @@ final class CoworkManager
     /**
      * Channel auth for `presence-cowork.session.{id}` (identify + members + a
      * live participant; the member payload comes from the server) and
-     * `private-cowork.participant.{ref}` (only that ref), signed for the default
+     * the caller's own {@see participantChannel}, signed for the default
      * broadcaster. Works for anonymous participants too: it asks `identify`,
      * never a Laravel guard.
      */
@@ -473,7 +531,9 @@ final class CoworkManager
                 is_array($decision) => $decision['user_info'],
                 default => false,
             };
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            $this->report($e);
+
             return false;
         }
     }
@@ -481,8 +541,13 @@ final class CoworkManager
     /** @return CoworkResponse|true|array{user_id: string, user_info: array<string, mixed>} */
     private function channelDecision(Participant $who, string $channel): CoworkResponse|bool|array
     {
-        if ($channel === self::PARTICIPANT_CHANNEL.$who->ref) {
+        $mine = self::participantChannel($who->ref);
+        if ($channel === $mine) {
             return true;
+        }
+        if ($channel === self::PARTICIPANT_PREFIX.$who->ref) {
+            // The name before refs were escaped. Not signed; the caller is told its own new one.
+            return CoworkResponse::refuse(403, Reasons::CHANNEL, ['channel' => $mine]);
         }
         if (preg_match(self::SESSION_CHANNEL, $channel, $match) !== 1) {
             return CoworkResponse::refuse(403, Reasons::CHANNEL);
@@ -540,7 +605,7 @@ final class CoworkManager
             if (preg_match(self::SESSION_ID, $id) !== 1) {
                 return CoworkResponse::refuse(404, Reasons::UNKNOWN_SESSION);
             }
-            [$response, $events, $broadcast] = $this->store->locked($id, function () use ($id, $run, $who): array {
+            [$response, $events, $broadcast] = $this->store->locked($id, function () use ($id, $run, $who, $needsConfig): array {
                 $original = $this->store->read($id);
                 if ($original === null) {
                     return [CoworkResponse::refuse(404, Reasons::UNKNOWN_SESSION), [], null];
@@ -552,13 +617,14 @@ final class CoworkManager
                 $swept = $presence->expire(Presence::touch($original, $who->ref, $who->actingFor, $now), $now, $this->store->lastLeftAt($id));
                 $state = $swept['state'];
                 $events = $swept['events'];
-                $host = $this->hostFor($state, $who);
+                $host = $this->hostFor($state, $who, $needsConfig);
                 $config = $host->config ?? Config::resolve();
+                $snapshot = self::snapshot($host->config);
                 $result = $run($host, $state, $who);
                 if (! $result->allowed()) {
                     // The sweep is committed even when the operation is refused.
                     if ($state !== $original) {
-                        $this->store->write($state, self::snapshot($config), $now);
+                        $this->store->write($state, $snapshot, $now);
                     }
                     $decision = $result->decision;
                     $extra = isset($decision['blockedUntil']) ? ['blockedUntil' => $decision['blockedUntil']] : [];
@@ -570,7 +636,7 @@ final class CoworkManager
                 $closed = $presence->endIfAbandoned($next, $now, $left ? $now : $this->store->lastLeftAt($id));
                 $next = $closed['state'];
                 if ($next !== $original) {
-                    $this->store->write($next, self::snapshot($config), $now);
+                    $this->store->write($next, $snapshot, $now);
                 }
 
                 return [null, [...$events, ...$result->events, ...$closed['events']], [new Result($result->decision, $next, $result->events), $config, $next['revision'] !== $original['revision']]];
@@ -597,10 +663,10 @@ final class CoworkManager
     }
 
     /** @param  array<string, mixed>  $state */
-    private function hostFor(array $state, Participant $caller): EngineHost
+    private function hostFor(array $state, Participant $caller, bool $needsConfig): EngineHost
     {
         $session = Session::fromState($state);
-        $config = $this->config !== null ? $this->resolveConfig($session) : null;
+        $config = $needsConfig ? $this->resolveConfig($session) : $this->configOrNull($state, report: true);
         $participantFor = static function (string $ref) use ($caller, $state): Participant {
             if ($ref === $caller->ref) {
                 return $caller;
@@ -626,7 +692,12 @@ final class CoworkManager
     /** @return array<string, mixed> */
     private function resolveConfig(Session $session): array
     {
-        $input = ($this->config)($session);
+        return self::checkedConfig(($this->config)($session));
+    }
+
+    /** @return array<string, mixed> */
+    private static function checkedConfig(mixed $input): array
+    {
         if (! is_array($input)) {
             throw new InvalidArgumentException('A cowork config resolver must return an array.');
         }
@@ -671,8 +742,22 @@ final class CoworkManager
     {
         try {
             return $work();
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            $this->report($e);
+
             return CoworkResponse::refuse(500, Reasons::HOST_ERROR);
+        }
+    }
+
+    /** Hand an exception to the host's handler, as Laravel's `report()` does. Never throws. */
+    private function report(Throwable $e): void
+    {
+        try {
+            if ($this->container->bound(ExceptionHandler::class)) {
+                $this->container->make(ExceptionHandler::class)->report($e);
+            }
+        } catch (Throwable) {
+            // The answer is already decided.
         }
     }
 
@@ -776,21 +861,25 @@ final class CoworkManager
     }
 
     /**
-     * The session's config for a write that has no request: the host's when it is
-     * bound and answers, the shipped defaults otherwise.
+     * The session's config where nothing depends on it (leave, heartbeat, prune): null when
+     * it is not bound or not valid, and then the stored copy is kept.
      *
      * @param  array<string, mixed>  $state
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    private function configOrDefault(array $state): array
+    private function configOrNull(array $state, bool $report = false): ?array
     {
         if ($this->config === null) {
-            return Config::resolve();
+            return null;
         }
         try {
             return $this->resolveConfig(Session::fromState($state));
-        } catch (Throwable) {
-            return Config::resolve();
+        } catch (Throwable $e) {
+            if ($report) {
+                $this->report($e);
+            }
+
+            return null;
         }
     }
 
@@ -854,11 +943,14 @@ final class CoworkManager
     /**
      * A JSON-safe copy of a config: a host rank function is recorded as `host`.
      *
-     * @param  array<string, mixed>  $config
-     * @return array<string, mixed>
+     * @param  array<string, mixed>|null  $config
+     * @return array<string, mixed>|null
      */
-    private static function snapshot(array $config): array
+    private static function snapshot(?array $config): ?array
     {
+        if ($config === null) {
+            return null;
+        }
         if (isset($config['control']['rank']) && $config['control']['rank'] instanceof Closure) {
             $config['control']['rank'] = 'host';
         }

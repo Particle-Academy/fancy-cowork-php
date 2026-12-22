@@ -53,7 +53,7 @@ final class PusherBroadcaster extends Broadcaster
     {
         $channel = (string) $request->channel_name;
         $socket = $request->socket_id;
-        if (! PusherSignature::isSocketId($socket)) {
+        if (! PusherSignature::isSocketId($socket) || ! PusherSignature::isChannel($channel)) {
             throw new AccessDeniedHttpException;
         }
         if (str_starts_with($channel, 'private')) {
