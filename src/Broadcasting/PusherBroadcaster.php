@@ -52,7 +52,10 @@ final class PusherBroadcaster extends Broadcaster
     public function validAuthenticationResponse($request, $result)
     {
         $channel = (string) $request->channel_name;
-        $socket = (string) $request->socket_id;
+        $socket = $request->socket_id;
+        if (! PusherSignature::isSocketId($socket)) {
+            throw new AccessDeniedHttpException;
+        }
         if (str_starts_with($channel, 'private')) {
             return PusherSignature::sign($this->client->key(), $this->client->secret(), $socket, $channel);
         }

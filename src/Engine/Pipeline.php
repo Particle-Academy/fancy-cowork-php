@@ -156,11 +156,16 @@ final class Pipeline
     private static function payloadSize(PipelineContext $ctx, array $intent, Closure $next): array
     {
         $size = $ctx->config['size'];
+        // What is measured is what is relayed: the intent with its JSON objects kept.
+        $relayed = $ctx->received ?? $intent;
         if ($intent['kind'] === 'app') {
-            if (Wire::jsonBytes($intent['payload']) > $size['appBytes']) {
+            if (Wire::jsonBytes($relayed['payload']) > $size['appBytes']) {
                 return Reasons::refuse(Reasons::SIZE, 413);
             }
-        } elseif (Wire::jsonBytes($intent) > $size['intentBytes']) {
+            // The whole intent is relayed, so what sits beside the payload counts too.
+            unset($relayed['payload']);
+        }
+        if (Wire::jsonBytes($relayed) > $size['intentBytes']) {
             return Reasons::refuse(Reasons::SIZE, 413);
         }
 
@@ -310,7 +315,7 @@ final class Pipeline
 
     private static function control(PipelineContext $ctx, array $intent, Closure $next): array
     {
-        $mode = $ctx->config['control']['mode'] ?? 'baton';
+        $mode = Config::controlMode($ctx->config['control'] ?? []);
         if ($intent['kind'] === 'control') {
             if ($mode !== 'baton') {
                 return Reasons::refuse(Reasons::CONTROL_MODE, 409);

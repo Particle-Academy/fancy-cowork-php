@@ -4,14 +4,36 @@ declare(strict_types=1);
 
 namespace FancyCowork\Engine;
 
-/** `*` is any run of characters; everything else is literal. Anchored. */
+/**
+ * `*` is any run of characters; everything else is literal. Anchored. Not a regular
+ * expression: PCRE gives up on a long value with several stars and answers "no match",
+ * and for a deny rule that is an allow. Taking the earliest place for each part is
+ * enough, and never goes back.
+ */
 final class Glob
 {
     public static function matches(string $pattern, string $value): bool
     {
-        $parts = array_map(static fn (string $part): string => preg_quote($part, '#'), explode('*', $pattern));
+        $parts = explode('*', $pattern);
+        if (count($parts) === 1) {
+            return $pattern === $value;
+        }
+        $first = array_shift($parts);
+        $last = array_pop($parts);
+        $at = strlen($first);
+        $end = strlen($value) - strlen($last);
+        if ($end < $at || ! str_starts_with($value, $first) || ! str_ends_with($value, $last)) {
+            return false;
+        }
+        foreach ($parts as $part) {
+            $found = strpos($value, $part, $at);
+            if ($found === false || $found + strlen($part) > $end) {
+                return false;
+            }
+            $at = $found + strlen($part);
+        }
 
-        return preg_match('#^'.implode('.*', $parts).'$#sD', $value) === 1;
+        return true;
     }
 
     /** @param  list<string>  $patterns */

@@ -46,6 +46,29 @@ final class SessionStore
         });
     }
 
+    /**
+     * Run `$work` with one starter's row locked, so two starts by the same ref never
+     * count the same sessions and both go in. The row is made first, outside the
+     * transaction, and locked by an UPDATE: SQLite ignores `for update`, and an insert
+     * inside would let two starters' transactions deadlock on MySQL.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    public function lockedStarter(string $ref, int $now, Closure $work): mixed
+    {
+        $id = hash('sha256', $ref);
+        $this->db()->table('cowork_starters')->insertOrIgnore(['id' => $id, 'last_start_ms' => $now]);
+
+        return $this->db()->transaction(function () use ($id, $now, $work): mixed {
+            $this->db()->table('cowork_starters')->where('id', $id)->update(['last_start_ms' => $now]);
+
+            return $work();
+        });
+    }
+
     /** @return array<string, mixed>|null */
     public function read(string $id): ?array
     {

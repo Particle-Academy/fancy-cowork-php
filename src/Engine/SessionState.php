@@ -56,6 +56,9 @@ final class SessionState
         return $state['control'][$view] ?? ['holder' => $view, 'requests' => []];
     }
 
+    /** The longest route kept for a participant, as for a visit's url. */
+    public const int MAX_ROUTE = 2048;
+
     /**
      * @param  array{from: string, now: int, route?: mixed, label?: mixed, attributes?: mixed, actingFor?: mixed}  $input
      * @return array<string, mixed>
@@ -69,7 +72,8 @@ final class SessionState
             }
         }
         $route = $input['route'] ?? null;
-        $participant['route'] = is_string($route) && Wire::isSameOriginPath($route) ? Wire::routeOf($route) : '/';
+        // It comes from a request body: anything but a same-origin path of a sane length is `/`.
+        $participant['route'] = is_string($route) && mb_strlen($route, 'UTF-8') <= self::MAX_ROUTE && Wire::isSameOriginPath($route) ? Wire::routeOf($route) : '/';
         $participant['revision'] = 0;
         $participant['follows'] = null;
         $participant['joinedAt'] = $input['now'];

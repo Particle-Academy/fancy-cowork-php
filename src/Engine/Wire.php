@@ -170,15 +170,17 @@ final class Wire
         if (array_key_exists('view', $envelope) && ! self::isRef($envelope['view'])) {
             return false;
         }
+        // Relayed as it came, so on every kind it is a whole number or nothing.
+        $revision = $envelope['revision'] ?? null;
+        if ($revision !== null && (! self::isInteger($revision) || $revision < 0)) {
+            return false;
+        }
         $kind = $intent['kind'];
         if ((self::isViewKind($kind) || $kind === 'control') && ! self::isRef($envelope['view'] ?? null)) {
             return false;
         }
-        if (self::isViewKind($kind)) {
-            $revision = $envelope['revision'] ?? null;
-            if (! self::isInteger($revision) || $revision < 0) {
-                return false;
-            }
+        if (self::isViewKind($kind) && $revision === null) {
+            return false;
         }
 
         return match ($kind) {

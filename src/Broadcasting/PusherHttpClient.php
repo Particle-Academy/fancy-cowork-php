@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FancyCowork\Broadcasting;
 
 use Closure;
+use FancyCowork\PusherSignature;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Utils;
@@ -162,7 +163,7 @@ final class PusherHttpClient
         if (strlen($data) > self::MAX_DATA_BYTES) {
             throw new BroadcastException(sprintf('fancy-pusher: the payload for `%s` is %d bytes; the protocol limit is %d.', $event, strlen($data), self::MAX_DATA_BYTES));
         }
-        $socket = $socketId !== null && preg_match('/^\d+\.\d+$/', $socketId) === 1 ? $socketId : null;
+        $socket = PusherSignature::isSocketId($socketId) ? $socketId : null;
         $path = '/apps/'.rawurlencode($this->appId).'/events';
 
         foreach (array_chunk(array_values($channels), self::MAX_CHANNELS) as $chunk) {

@@ -7,6 +7,7 @@ namespace FancyCowork\Http;
 use FancyCowork\CoworkManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use stdClass;
 
 /**
  * The HTTP face of {@see CoworkManager}. Thin on purpose: every decision is the
@@ -64,7 +65,12 @@ final class CoworkController
 
     public function intent(Request $request, string $session): JsonResponse
     {
-        return $this->cowork->intent($request, $session, self::body($request))->toResponse();
+        $received = self::received($request);
+        if ($received === false) {
+            return $this->cowork->intent($request, $session, [])->toResponse();
+        }
+
+        return $this->cowork->intent($request, $session, self::body($request), $received)->toResponse();
     }
 
     public function auth(Request $request): JsonResponse
@@ -72,6 +78,42 @@ final class CoworkController
         $body = self::body($request);
 
         return $this->cowork->authorizeChannel($request, $body['socket_id'] ?? null, $body['channel_name'] ?? null)->toResponse();
+    }
+
+    /**
+     * The intent as it must be relayed. PHP reads `{}` and `{"0":"x"}` as lists, and would
+     * send them on as `[]` and `["x"]`; here those stay objects. Null for a form post,
+     * false for a body PHP cannot hold without changing it.
+     *
+     * @return array<string, mixed>|null|false
+     */
+    private static function received(Request $request): array|null|false
+    {
+        $raw = (string) $request->getContent();
+        if ($raw === '') {
+            return null;
+        }
+        $decoded = json_decode($raw, false, 64);
+        if (json_last_error() === JSON_ERROR_INVALID_PROPERTY_NAME) {
+            return false;
+        }
+        $intent = $decoded instanceof stdClass ? self::keepObjects($decoded->intent ?? null) : null;
+
+        return is_array($intent) ? $intent : null;
+    }
+
+    /** Arrays throughout, but for the objects an array would turn into a list. */
+    private static function keepObjects(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::keepObjects(...), $value);
+        }
+        if (! $value instanceof stdClass) {
+            return $value;
+        }
+        $fields = array_map(self::keepObjects(...), (array) $value);
+
+        return array_is_list($fields) ? (object) $fields : $fields;
     }
 
     /**

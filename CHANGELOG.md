@@ -10,6 +10,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**Run `php artisan migrate`:** this version adds the table `cowork_starters`. Without it,
+starting a session answers `500 cowork.host.error`.
+
+### Security
+
+- **BREAKING: a second identity on a live participant's `ref` can no longer act as that
+  person.** `leave`, `end`, `follow`, `activate`, `consent` and the session's channel now
+  answer `409 cowork.denied.ref-in-use`, as `join`, intents and `heartbeat` already did.
+  What to do: nothing, if `identify` gives each person the same `ref` and `actingFor` on
+  every request. If yours sets `actingFor` on some routes only, set it on all of them.
+- **A deny rule, mask or view-only glob always applies.** On a long value PHP's regular
+  expressions could give up, and the rule was skipped. The same patterns match the same
+  values. Nothing to do.
+- **BREAKING: the size limits cover everything that is relayed or stored.**
+  - What sits beside an `app` payload counts against `size.intentBytes` (413). What to do:
+    put your data in `payload`, which has its own limit, `size.appBytes`.
+  - `revision` is a whole number, 0 or more, or absent, on every kind of intent (else
+    422). What to do: leave it out where you have none.
+  - A `route` over 2048 characters is stored as `/`. What to do: nothing, unless your
+    paths are that long.
+- **BREAKING: a malformed socket id is never signed.** `PusherSignature::sign` throws
+  `InvalidArgumentException`, and `/broadcasting/auth` through the `fancy-pusher` driver
+  answers 403. `POST {prefix}/auth` already answered 422. What to do: nothing for
+  browsers; if you call `sign` yourself, pass the socket id the client was given.
+- **BREAKING: an unknown `control.mode` throws** instead of meaning free control; the
+  routes answer `500 cowork.host.error` and nothing is saved. So does a `control` that is
+  not an array. What to do: check the spelling in your `Cowork::config`: `free`, `ranked`
+  or `baton`, in lower case. No `mode` is still `baton`.
+
+### Fixed
+
+- **BREAKING: the start limit holds when starts arrive together.** The sessions were
+  counted before the new one was written, so simultaneous requests all passed. They now
+  take turns on a row of `cowork_starters` (one per starter, holding a hash of the ref).
+  What to do: run `php artisan migrate`, or publish and run the new migration if you
+  publish them.
+- **`{}` is relayed as `{}`**, not `[]`, and an object with the keys `0`, `1`, ... stays an
+  object, anywhere in an intent. Middleware, policies and audit events get arrays as
+  before. What to do: nothing, unless a receiver of yours expects `[]` where `{}` was
+  sent. An intent with a key that starts with a NUL character, which PHP cannot keep in
+  an object, is now refused with 422.
+- A participant is admitted to its own `private-cowork.participant.{ref}` channel however
+  many bytes its ref takes. The limit is 256 characters, as for every ref.
+
+### Added
+
+- `CoworkManager::intent()` takes an optional fourth argument, the intent as it is to be
+  relayed, and `PipelineContext` has it as `received`. `PusherSignature::isSocketId()`.
+
 ### Changed
 
 - **Docs:** the README and `AGENTS.md` say this package is on the Fancy MCP catalog server, which it is. No code changed; nothing to do.

@@ -92,9 +92,10 @@ Cowork::identify(function (Request $request): ?Participant {
 
 Returning the account (`user:1`) as `ref` for the admin made both browsers ONE participant
 before 0.4: one person shown, every edit from the other browser skipped as the receiver's
-own, and nobody ranked above anybody. **It is now refused:** a `join`, intent or heartbeat
-that presents a live participant's `ref` with a different `actingFor` (none counts as a
-value) answers `409 cowork.denied.ref-in-use`, and nothing is merged. The package records
+own, and nobody ranked above anybody. **It is now refused:** anything done in a live
+participant's name (`join`, `activate`, `consent`, `follow`, `leave`, `end`, `heartbeat`,
+an intent, the session's channel) with a different `actingFor` (none counts as a value)
+answers `409 cowork.denied.ref-in-use`, and nothing is merged. The package records
 `actingFor` on every event and never interprets it.
 
 ```php
@@ -127,15 +128,17 @@ Anything the config resolver omits takes the default; every limit is configurabl
 |---|---|---|
 | `consent` | `notify` | `none` admits at once; `notify` admits at once and sets the indicator flag; `accept` refuses every join but the subject's until the subject consents |
 | `subject` | the starter | whose consent `accept` waits for |
-| `control` | `['mode' => 'baton']` | `free` (last writer, revision-guarded), `ranked` (`rank` map or `fn (string $ref): int`, `idleMs` 3000, `scope` `view` (default) or `session`: the mode for mirrored co-work, where a higher rank's intent on ANY view blocks lower ranks everywhere), `baton` (request / grant / release / revoke) |
+| `control` | `['mode' => 'baton']` | `free` (last writer, revision-guarded), `ranked` (`rank` map or `fn (string $ref): int`, `idleMs` 3000, `scope` `view` (default) or `session`: the mode for mirrored co-work, where a higher rank's intent on ANY view blocks lower ranks everywhere), `baton` (request / grant / release / revoke). No `mode` is `baton`; an unknown one throws, answered as `500 cowork.host.error` |
 | `routing` | `server` | see below |
 | `limits` | none | `allow` / `deny` rules `{kinds, handles, routes, when}` (deny wins), `mask`, `viewOnly` handle globs |
 | `rate` | 10 intents/s, 1 visit/s, 30 app/min, 5 starts/min | per sender |
-| `size` | 8 KB per intent, 16 KB per app payload | |
+| `size` | 8 KB per intent (`intentBytes`), 16 KB per app payload (`appBytes`) | what sits beside an app payload counts against `intentBytes` |
 | `maxParticipants` | 16 | |
 
 `when` names a predicate: `Cowork::predicates(['afterHours' => fn ($ctx, array $intent): bool => ...])`.
-A `when` naming a predicate you never defined fails closed.
+A `when` naming a predicate you never defined fails closed. In globs `*` is any run of
+characters and everything else is literal. A participant's `route` is kept up to 2048
+characters; a longer one, or one that is not a same-origin path, becomes `/`.
 
 ### Middleware
 
@@ -167,6 +170,10 @@ Under `fancy-cowork.prefix` (`cowork`), behind `fancy-cowork.middleware` (`['web
 | `POST sessions/{id}/intents` | `{intent, view?, revision?, to?, id?}`: the pipeline, then a broadcast to everyone else; 202 |
 | `POST sessions/{id}/heartbeat` | a live participant (same `ref`, same `actingFor`) is still here; 204. The client sends one every 30 s |
 | `POST auth` | channel auth: `{socket_id, channel_name}`, signed for the default broadcaster |
+
+An intent is relayed as it came: `{}` stays an object. Middleware and policies get PHP
+arrays, where `{}` and `[]` are both `[]`. A host that calls `Cowork::intent()` itself
+passes the kept form as the fourth argument, or leaves it out to relay its arrays.
 
 Refusals are `{reason, blockedUntil?}` with 401 / 403 / 404 / 409 / 410 / 413 / 422 / 429 /
 500. Every response is `Cache-Control: no-store`.

@@ -80,6 +80,20 @@ final class Engine
         return $decision['allow'] === true ? null : $decision;
     }
 
+    /**
+     * Refuses someone else on a live participant's ref. Every operation done in a
+     * participant's name asks this.
+     *
+     * @param  array<string, mixed>  $state
+     * @param  array<string, mixed>  $input
+     */
+    private static function identityGate(array $state, array $input): ?array
+    {
+        $joined = $state['participants'][$input['from']] ?? null;
+
+        return $joined === null || SessionState::sameIdentity($joined, $input['actingFor'] ?? null) ? null : Reasons::refuse(Reasons::REF_IN_USE, 409);
+    }
+
     /** @param  array<string, mixed>  $input */
     private static function actor(array $input): array
     {
@@ -96,7 +110,7 @@ final class Engine
      * Run one intent through validation, the session gate and the middleware stack.
      *
      * @param  array<string, mixed>  $state
-     * @param  array{from: string, actingFor?: string|null, envelope: mixed, intent: mixed, now: int}  $input
+     * @param  array{from: string, actingFor?: string|null, envelope: mixed, intent: mixed, now: int, received?: array<string, mixed>|null}  $input
      */
     public static function evaluateIntent(EngineHost $host, array $state, array $input): Result
     {
@@ -115,7 +129,7 @@ final class Engine
         $from = $input['from'];
         $now = $input['now'];
         $view = isset($envelope['view']) ? (string) $envelope['view'] : null;
-        $ctx = new PipelineContext($state, $from, $input['actingFor'] ?? null, $envelope, $view, $host->config, $now, $host);
+        $ctx = new PipelineContext($state, $from, $input['actingFor'] ?? null, $envelope, $view, $host->config, $now, $host, $input['received'] ?? null);
         $decision = Pipeline::run(Pipeline::resolve($host->middleware), $ctx, $intent);
         if ($decision['allow'] !== true) {
             return self::refused($state, $decision);
@@ -188,12 +202,13 @@ final class Engine
         if ($checks) {
             return self::refused($state, $checks);
         }
+        // The same person again (a second tab) changes nothing; a different identity
+        // on this ref is refused, never merged into one participant.
+        if ($taken = self::identityGate($state, $input)) {
+            return self::refused($state, $taken);
+        }
         if (isset($state['participants'][$input['from']])) {
-            // The same person again (a second tab) changes nothing; a different
-            // identity on this ref is refused, never merged into one participant.
-            return SessionState::sameIdentity($state['participants'][$input['from']], $input['actingFor'] ?? null)
-                ? new Result(Reasons::allow(), $state, [])
-                : self::refused($state, Reasons::refuse(Reasons::REF_IN_USE, 409));
+            return new Result(Reasons::allow(), $state, []);
         }
         $config = $host->config;
         if ($config['consent'] === 'accept' && ! $state['consented'] && $input['from'] !== self::subjectOf($state, $config)) {
@@ -210,7 +225,7 @@ final class Engine
     }
 
     /**
-     * Activate: identity, config, ended, not requested, members, ability, consent, full.
+     * Activate: identity, config, ended, not requested, members, ability, one identity per ref, consent, full.
      *
      * @param  array<string, mixed>  $state
      * @param  array<string, mixed>  $input
@@ -226,7 +241,7 @@ final class Engine
         if ($state['state'] !== 'requested') {
             return self::refused($state, Reasons::refuse(Reasons::NOT_REQUESTED, 409));
         }
-        if ($checks = self::membersGate($host, $input['from']) ?? self::abilityGate($host, $input['from'], 'activate')) {
+        if ($checks = self::membersGate($host, $input['from']) ?? self::abilityGate($host, $input['from'], 'activate') ?? self::identityGate($state, $input)) {
             return self::refused($state, $checks);
         }
         $config = $host->config;
@@ -252,7 +267,7 @@ final class Engine
     }
 
     /**
-     * Consent: identity, config, ended, the sender is the subject.
+     * Consent: identity, config, ended, the sender is the subject, one identity per ref.
      *
      * @param  array<string, mixed>  $state
      * @param  array<string, mixed>  $input
@@ -268,6 +283,9 @@ final class Engine
         if ($input['from'] !== self::subjectOf($state, $host->config)) {
             return self::refused($state, Reasons::refuse(Reasons::NOT_SUBJECT, 403));
         }
+        if ($taken = self::identityGate($state, $input)) {
+            return self::refused($state, $taken);
+        }
         $next = $state;
         $next['consented'] = true;
         $next['revision']++;
@@ -276,7 +294,7 @@ final class Engine
     }
 
     /**
-     * End: identity, config, ended, live member, ability `end`.
+     * End: identity, config, ended, live member, one identity per ref, ability `end`.
      *
      * @param  array<string, mixed>  $state
      * @param  array<string, mixed>  $input
@@ -295,6 +313,9 @@ final class Engine
         if (! isset($state['participants'][$input['from']]) || ($host->members)($input['from']) !== true) {
             return self::refused($state, Reasons::refuse(Reasons::MEMBERSHIP, 403));
         }
+        if ($taken = self::identityGate($state, $input)) {
+            return self::refused($state, $taken);
+        }
         if ($ability = self::abilityGate($host, $input['from'], 'end')) {
             return self::refused($state, $ability);
         }
@@ -308,7 +329,7 @@ final class Engine
     }
 
     /**
-     * Leave: the sender must be a participant. Nothing else is asked.
+     * Leave: the sender must be a participant, and the same person. Nothing else is asked.
      *
      * @param  array<string, mixed>  $state
      * @param  array<string, mixed>  $input
@@ -321,6 +342,9 @@ final class Engine
         }
         if (! isset($state['participants'][$ref])) {
             return self::refused($state, Reasons::refuse(Reasons::MEMBERSHIP, 403));
+        }
+        if ($taken = self::identityGate($state, $input)) {
+            return self::refused($state, $taken);
         }
         $next = $state;
         $events = [self::event('PeerLeft', $next['id'], $input)];
@@ -349,7 +373,7 @@ final class Engine
     }
 
     /**
-     * Follow (or `target: null` to stop): identity, config, ended, not live, members, ability `follow`.
+     * Follow (or `target: null` to stop): identity, config, ended, not live, members, one identity per ref, ability `follow`.
      *
      * @param  array<string, mixed>  $state
      * @param  array<string, mixed>  $input  plus `target` (?string)
@@ -370,6 +394,9 @@ final class Engine
             if (! isset($state['participants'][$ref]) || ($host->members)($ref) !== true) {
                 return self::refused($state, Reasons::refuse(Reasons::MEMBERSHIP, 403));
             }
+        }
+        if ($taken = self::identityGate($state, $input)) {
+            return self::refused($state, $taken);
         }
         if ($target !== null && ($ability = self::abilityGate($host, $input['from'], 'follow'))) {
             return self::refused($state, $ability);

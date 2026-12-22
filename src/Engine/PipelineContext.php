@@ -18,6 +18,7 @@ final class PipelineContext
      * @param  array<string, mixed>  $session
      * @param  array<string, mixed>  $envelope
      * @param  array<string, mixed>  $config
+     * @param  array<string, mixed>|null  $received  the intent as it is relayed, with the JSON objects an array cannot hold; null when the host passed arrays
      */
     public function __construct(
         public readonly array $session,
@@ -28,5 +29,6 @@ final class PipelineContext
         public readonly array $config,
         public readonly int $now,
         public readonly EngineHost $host,
+        public readonly ?array $received = null,
     ) {}
 }

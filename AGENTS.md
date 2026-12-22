@@ -58,8 +58,12 @@ key; MCP id `fancy-ui`). This package is listed there. Server-side packages are 
   `'yes'` refuses. A resolver that throws answers `500 cowork.host.error`.
 - **`ref` is the person at the keyboard; `actingFor` is the account.** When your
   auth runs one person inside another's account, return the PERSON as `ref`.
-  Presenting a live participant's `ref` with a different `actingFor` answers
-  `409 cowork.denied.ref-in-use`.
+  Doing anything in a live participant's name with a different `actingFor` answers
+  `409 cowork.denied.ref-in-use`, channel auth included.
+- **A `control.mode` that is not `free`, `ranked` or `baton` throws**, which the routes
+  answer as `500 cowork.host.error`.
+- **Run `php artisan migrate` after an upgrade.** Without the tables of the installed
+  version, starting a session answers `500 cowork.host.error`.
 - **No Pusher SDK is needed.** The `fancy-pusher` driver needs neither
   `pusher/pusher-php-server` nor `laravel/reverb`; do not add them for this. A
   host already running a Reverb server keeps working, since it is the same

@@ -64,7 +64,7 @@ final class CoworkManager
 
     private const string SESSION_CHANNEL = '/^presence-cowork\.session\.([A-Za-z0-9_-]{1,64})$/D';
 
-    private const string PARTICIPANT_CHANNEL = '/^private-cowork\.participant\.(.{1,256})$/sD';
+    private const string PARTICIPANT_CHANNEL = 'private-cowork.participant.';
 
     public function __construct(
         private readonly Container $container,
@@ -203,9 +203,6 @@ final class CoworkManager
 
                 return CoworkResponse::refuse(403, $reason);
             }
-            if ($this->store->countStarts($who->ref, $at - 60_000) >= $config['rate']['startsPerMinute']) {
-                return CoworkResponse::refuse(429, Reasons::RATE);
-            }
             $participant = ['ref' => $who->ref];
             foreach (['label' => $who->label, 'actingFor' => $who->actingFor] as $key => $value) {
                 if ($value !== null) {
@@ -219,7 +216,19 @@ final class CoworkManager
             if ($who->attributes !== null) {
                 $state['participants'][$who->ref]['attributes'] = $who->attributes;
             }
-            $this->store->write($state, self::snapshot($config), $at);
+            // Counted and written under the starter's lock, so starts that arrive together
+            // cannot all see room.
+            $started = $this->store->lockedStarter($who->ref, $at, function () use ($who, $at, $config, $state): bool {
+                if ($this->store->countStarts($who->ref, $at - 60_000) >= $config['rate']['startsPerMinute']) {
+                    return false;
+                }
+                $this->store->write($state, self::snapshot($config), $at);
+
+                return true;
+            });
+            if (! $started) {
+                return CoworkResponse::refuse(429, Reasons::RATE);
+            }
             $events = [];
             $actor = $who->actingFor !== null ? ['actingFor' => $who->actingFor] : [];
             if ($mode === 'request') {
@@ -281,7 +290,7 @@ final class CoworkManager
     {
         return $this->onSession($request, $id, fn (EngineHost $host, array $state, Participant $who): Result => Engine::evaluateActivate($host, $state, $this->opInput($who, $body['route'] ?? null)),
             function (Result $result, array $config): CoworkResponse {
-                $this->broadcast('private-cowork.participant.'.$result->state['starter'], 'cowork.activated', ['session' => $result->state['id']]);
+                $this->broadcast(self::PARTICIPANT_CHANNEL.$result->state['starter'], 'cowork.activated', ['session' => $result->state['id']]);
                 $this->broadcast('presence-cowork.session.'.$result->state['id'], 'cowork.session', self::publicSession($result->state, $config));
 
                 return new CoworkResponse(200, ['session' => self::publicSession($result->state, $config)]);
@@ -369,13 +378,18 @@ final class CoworkManager
      * presence channel. The sender comes from `identify`; nothing in the body
      * can set it.
      *
+     * `$received` is the same intent as it is to be relayed, with the JSON objects a PHP
+     * array cannot hold (`{}`) kept as objects: what the routes pass. Without it, what is
+     * in `$body` is relayed. Middleware and policies see `$body`'s arrays either way.
+     *
      * @param  array<string, mixed>  $body  intent, view, revision, to, id, socketId
+     * @param  array<string, mixed>|null  $received
      */
-    public function intent(Request $request, string $id, array $body): CoworkResponse
+    public function intent(Request $request, string $id, array $body, ?array $received = null): CoworkResponse
     {
         $envelope = [];
 
-        return $this->onSession($request, $id, function (EngineHost $host, array $state, Participant $who) use ($body, &$envelope): Result {
+        return $this->onSession($request, $id, function (EngineHost $host, array $state, Participant $who) use ($body, $received, &$envelope): Result {
             $at = $this->now();
             $envelope = [
                 'id' => is_string($body['id'] ?? null) && preg_match(self::SESSION_ID, $body['id']) === 1 ? $body['id'] : Ulid::generate($at),
@@ -394,12 +408,13 @@ final class CoworkManager
                 'actingFor' => $who->actingFor,
                 'envelope' => $envelope,
                 'intent' => $body['intent'] ?? null,
+                'received' => $received,
                 'now' => $at,
             ]);
-        }, function (Result $result) use ($request, $id, $body, &$envelope): CoworkResponse {
+        }, function (Result $result) use ($request, $id, $body, $received, &$envelope): CoworkResponse {
             $socket = $request->header('X-Socket-ID') ?? ($body['socketId'] ?? null);
             $socket = is_string($socket) && preg_match('/^\d+\.\d+$/D', $socket) === 1 ? $socket : null;
-            $this->broadcast("presence-cowork.session.{$id}", 'cowork.intent', [...$envelope, 'intent' => $body['intent']], $socket);
+            $this->broadcast("presence-cowork.session.{$id}", 'cowork.intent', [...$envelope, 'intent' => $received ?? $body['intent']], $socket);
 
             return new CoworkResponse(202, ['id' => $envelope['id'], 'revision' => $result->state['revision']]);
         });
@@ -466,8 +481,8 @@ final class CoworkManager
     /** @return CoworkResponse|true|array{user_id: string, user_info: array<string, mixed>} */
     private function channelDecision(Participant $who, string $channel): CoworkResponse|bool|array
     {
-        if (preg_match(self::PARTICIPANT_CHANNEL, $channel, $match) === 1) {
-            return $match[1] === $who->ref ? true : CoworkResponse::refuse(403, Reasons::CHANNEL);
+        if ($channel === self::PARTICIPANT_CHANNEL.$who->ref) {
+            return true;
         }
         if (preg_match(self::SESSION_CHANNEL, $channel, $match) !== 1) {
             return CoworkResponse::refuse(403, Reasons::CHANNEL);
@@ -488,6 +503,9 @@ final class CoworkManager
         $joined = $state['participants'][$who->ref] ?? null;
         if ($joined === null || ($this->members)(Session::fromState($state), $who) !== true) {
             return CoworkResponse::refuse(403, Reasons::MEMBERSHIP);
+        }
+        if (! SessionState::sameIdentity($joined, $who->actingFor)) {
+            return CoworkResponse::refuse(409, Reasons::REF_IN_USE);
         }
         $info = ['ref' => (string) $joined['ref']];
         if (isset($joined['label'])) {

@@ -23,8 +23,12 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   (`create`, `sync`, `activate`, `join`, `consent`, `leave`, `end`, `follow`, `intent`,
   `authorizeChannel`, `channelMember`), mirroring fancy-cowork-js's `src/server.ts`.
 - `src/Store/SessionStore.php`: state <-> `cowork_sessions` + `cowork_participants`, query
-  builder only, row lock per session.
-- `src/Http/CoworkController.php` + `routes/cowork.php`: thin HTTP face.
+  builder only, row lock per session. `lockedStarter` locks a starter's `cowork_starters`
+  row while starts are counted and the session is written. It locks with an UPDATE because
+  SQLite ignores `for update`.
+- `src/Http/CoworkController.php` + `routes/cowork.php`: thin HTTP face. `received` keeps
+  the JSON objects an array would turn into a list (`{}`), so what is relayed, and measured
+  (`PipelineContext::$received`), is what came in. Hosts still get arrays.
 - `src/Events/*` + `src/Contracts/CoworkEvent.php`: the eight audit events.
   `src/Audit/AuditRecorder.php`: the optional `cowork_audit` writer.
 - `src/GuestTokens.php`: optional signed guest-token `identify` resolver.
@@ -51,8 +55,10 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
 - `src/Console/DoctorCommand.php`: `cowork:doctor`. `src/Console/PruneCommand.php`:
   `cowork:prune`, the presence sweep over every open session.
 - One ref, one identity: `SessionState::sameIdentity`; `Reasons::REF_IN_USE`
-  (`cowork.denied.ref-in-use` 409) in `Engine::evaluateJoin` (after the join ability,
-  before already-joined) and in `Pipeline::membership` (after the member checks). `ref` is
+  (`cowork.denied.ref-in-use` 409) in `Engine::identityGate`, asked by `join` and
+  `activate` (after the ability), `consent` (after the subject), `end`, `leave` and `follow`
+  (after membership, before the policy), and in `Pipeline::membership`,
+  `CoworkManager::heartbeat` and `channelDecision`. `ref` is
   the person at the keyboard, `actingFor` the account; a second identity on a live ref is
   refused, never merged.
 - `src/Presence.php`: live presence and expiry, pure. `touch` (the caller is alive),
@@ -75,6 +81,8 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
 - **Committed state changes only on a whole-pipeline allow**; events and broadcasts happen
   only after the session row's transaction commits.
 - **The server stamps the sender** from `identify`; no body field sets `from`.
+- **A limit or a deny rule never rests on a regular expression a peer's text can exhaust**:
+  PCRE answers "no match" when it gives up. `Glob` matches by hand.
 - **No event or audit row carries an intent's value or an app payload.**
 - **The fixtures decide.** A behaviour change is a fixture change made in all three repos
   at once, the SHA-256 re-pinned in each. The contract is section 11 of
