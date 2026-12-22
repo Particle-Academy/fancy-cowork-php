@@ -9,6 +9,7 @@ use FancyCowork\Engine\Config;
 use FancyCowork\Engine\Engine;
 use FancyCowork\Engine\EngineHost;
 use FancyCowork\Engine\Glob;
+use FancyCowork\Engine\Pipeline;
 use FancyCowork\Engine\PipelineContext;
 use FancyCowork\Engine\SessionState;
 use FancyCowork\PusherSignature;
@@ -330,6 +331,51 @@ it('refuses an unknown mode in the engine too, for a config that was never resol
     $host = new EngineHost(true, [...Config::resolve(), 'control' => ['mode' => 'Baton']], static fn (): bool => true, static fn (): bool => true);
     $input = ['from' => 'b', 'now' => 1, 'envelope' => ['view' => 'a', 'revision' => 0], 'intent' => ['kind' => 'scroll', 'y' => 1]];
     expect(fn () => Engine::evaluateIntent($host, hardState(), $input))->toThrow(InvalidArgumentException::class);
+});
+
+it('refuses a consent, routing or scope nobody knows', function (string $name, array $config): void {
+    expect(fn () => Config::resolve($config))->toThrow(InvalidArgumentException::class, "`{$name}`");
+    bindHost(config: $config);
+    $answer = http('POST', '/cowork/sessions', ['mode' => 'start'], 'a');
+    expect([$answer['status'], $answer['body']])->toBe([500, ['reason' => 'cowork.host.error']]);
+    expect(app('db')->table('cowork_sessions')->count())->toBe(0);
+})->with([
+    ['consent', ['consent' => 'Accept']],
+    ['consent', ['consent' => '']],
+    ['consent', ['consent' => true]],
+    ['consent', ['consent' => ['accept']]],
+    ['routing', ['routing' => 'Server']],
+    ['routing', ['routing' => 1]],
+    ['control.scope', ['control' => ['mode' => 'ranked', 'scope' => 'Session']]],
+    ['control.scope', ['control' => ['mode' => 'ranked', 'scope' => '']]],
+    ['control.scope', ['control' => ['mode' => 'baton', 'scope' => 'all']]],
+]);
+
+it('keeps the default of a consent, routing or scope that is absent or null', function (): void {
+    foreach ([[], ['consent' => null, 'routing' => null]] as $config) {
+        expect(Config::resolve($config))->toMatchArray(['consent' => 'notify', 'routing' => 'server']);
+    }
+    foreach ([['mode' => 'ranked'], ['mode' => 'ranked', 'scope' => null]] as $control) {
+        expect(Pipeline::rankedSummary(hardState(), Config::resolve(['control' => $control]))['scope'])->toBe('view');
+    }
+    foreach (['none', 'notify', 'accept'] as $consent) {
+        expect(Config::resolve(['consent' => $consent])['consent'])->toBe($consent);
+    }
+    foreach (['server', 'direct'] as $routing) {
+        expect(Config::resolve(['routing' => $routing])['routing'])->toBe($routing);
+    }
+    foreach (['view', 'session'] as $scope) {
+        expect(Config::resolve(['control' => ['mode' => 'ranked', 'scope' => $scope]])['control'])->toBe(['mode' => 'ranked', 'scope' => $scope]);
+    }
+});
+
+it('refuses an unknown consent or scope in the engine too, for a config that was never resolved', function (): void {
+    $host = static fn (array $config): EngineHost => new EngineHost(true, [...Config::resolve(), ...$config], static fn (): bool => true, static fn (): bool => true);
+    $joining = ['from' => 'c', 'now' => 1];
+    expect(fn () => Engine::evaluateJoin($host(['consent' => 'Accept']), hardState(), $joining))->toThrow(InvalidArgumentException::class);
+    expect(fn () => Engine::evaluateActivate($host(['consent' => 'Accept']), hardState('requested'), $joining))->toThrow(InvalidArgumentException::class);
+    $scroll = ['from' => 'b', 'now' => 1, 'envelope' => ['view' => 'a', 'revision' => 0], 'intent' => ['kind' => 'scroll', 'y' => 1]];
+    expect(fn () => Engine::evaluateIntent($host(['control' => ['mode' => 'ranked', 'scope' => 'Session']]), hardState(), $scroll))->toThrow(InvalidArgumentException::class);
 });
 
 // ---------------------------------------------------------------------

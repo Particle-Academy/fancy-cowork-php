@@ -211,7 +211,7 @@ final class Engine
             return new Result(Reasons::allow(), $state, []);
         }
         $config = $host->config;
-        if ($config['consent'] === 'accept' && ! $state['consented'] && $input['from'] !== self::subjectOf($state, $config)) {
+        if (Config::consent($config) === 'accept' && ! $state['consented'] && $input['from'] !== self::subjectOf($state, $config)) {
             return self::refused($state, Reasons::refuse(Reasons::CONSENT_PENDING, 403));
         }
         if (count($state['participants']) >= $config['maxParticipants']) {
@@ -245,7 +245,7 @@ final class Engine
             return self::refused($state, $checks);
         }
         $config = $host->config;
-        if ($config['consent'] === 'accept' && ! $state['consented'] && $input['from'] !== self::subjectOf($state, $config)) {
+        if (Config::consent($config) === 'accept' && ! $state['consented'] && $input['from'] !== self::subjectOf($state, $config)) {
             return self::refused($state, Reasons::refuse(Reasons::CONSENT_PENDING, 403));
         }
         $joining = ! isset($state['participants'][$input['from']]);

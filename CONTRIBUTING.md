@@ -51,7 +51,7 @@ leg of fancy-cowork (CC-fancy-0037): generic co-working sessions. The Node twin 
   committed in `Engine::evaluateIntent`), never the intent budget.
 - Ranked `scope` (`Pipeline::control`): `view` (default) blocks only intents into the view a
   higher rank acted on; `session`, the mode for mirrored co-work, blocks a lower rank on
-  every view after a higher rank's commit on any view. Anything but `session` is `view`.
+  every view after a higher rank's commit on any view. None given is `view`; anything else throws (`Config`).
 - `src/Console/DoctorCommand.php`: `cowork:doctor`. `src/Console/PruneCommand.php`:
   `cowork:prune`, the presence sweep over every open session.
 - One ref, one identity: `SessionState::sameIdentity`; `Reasons::REF_IN_USE`

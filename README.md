@@ -128,7 +128,7 @@ Anything the config resolver omits takes the default; every limit is configurabl
 |---|---|---|
 | `consent` | `notify` | `none` admits at once; `notify` admits at once and sets the indicator flag; `accept` refuses every join but the subject's until the subject consents |
 | `subject` | the starter | whose consent `accept` waits for |
-| `control` | `['mode' => 'baton']` | `free` (last writer, revision-guarded), `ranked` (`rank` map or `fn (string $ref): int`, `idleMs` 3000, `scope` `view` (default) or `session`: the mode for mirrored co-work, where a higher rank's intent on ANY view blocks lower ranks everywhere), `baton` (request / grant / release / revoke). No `mode` is `baton`; an unknown one throws, answered as `500 cowork.host.error` |
+| `control` | `['mode' => 'baton']` | `free` (last writer, revision-guarded), `ranked` (`rank` map or `fn (string $ref): int`, `idleMs` 3000, `scope` `view` (default) or `session`: the mode for mirrored co-work, where a higher rank's intent on ANY view blocks lower ranks everywhere), `baton` (request / grant / release / revoke). No `mode` is `baton` |
 | `routing` | `server` | see below |
 | `limits` | none | `allow` / `deny` rules `{kinds, handles, routes, when}` (deny wins), `mask`, `viewOnly` handle globs |
 | `rate` | 10 intents/s, 1 visit/s, 30 app/min, 5 starts/min | per sender |
@@ -136,6 +136,9 @@ Anything the config resolver omits takes the default; every limit is configurabl
 | `maxParticipants` | 16 | |
 
 `when` names a predicate: `Cowork::predicates(['afterHours' => fn ($ctx, array $intent): bool => ...])`.
+A `consent`, `routing`, `control.mode` or `control.scope` that is none of its values throws,
+answered as `500 cowork.host.error`, rather than run with a weaker rule than you meant.
+
 A `when` naming a predicate you never defined fails closed. In globs `*` is any run of
 characters and everything else is literal. A participant's `route` is kept up to 2048
 characters; a longer one, or one that is not a same-origin path, becomes `/`.

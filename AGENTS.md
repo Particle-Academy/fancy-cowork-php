@@ -60,8 +60,8 @@ key; MCP id `fancy-ui`). This package is listed there. Server-side packages are 
   auth runs one person inside another's account, return the PERSON as `ref`.
   Doing anything in a live participant's name with a different `actingFor` answers
   `409 cowork.denied.ref-in-use`, channel auth included.
-- **A `control.mode` that is not `free`, `ranked` or `baton` throws**, which the routes
-  answer as `500 cowork.host.error`.
+- **A misspelt `consent`, `routing`, `control.mode` or `control.scope` throws**, which the
+  routes answer as `500 cowork.host.error`.
 - **Run `php artisan migrate` after an upgrade.** Without the tables of the installed
   version, starting a session answers `500 cowork.host.error`.
 - **No Pusher SDK is needed.** The `fancy-pusher` driver needs neither

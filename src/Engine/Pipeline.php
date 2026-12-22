@@ -342,7 +342,7 @@ final class Pipeline
             $blockedUntil = null;
             // scope 'session' (mirrored co-work): a higher rank's commit on ANY view
             // blocks; anything else is per view, the commits into this view only.
-            $views = ($ctx->config['control']['scope'] ?? 'view') === 'session'
+            $views = Config::controlScope($ctx->config['control']) === 'session'
                 ? ($ctx->session['last'] ?? [])
                 : [$ctx->view => $ctx->session['last'][$ctx->view] ?? []];
             foreach ($views as $times) {

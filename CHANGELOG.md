@@ -38,6 +38,12 @@ starting a session answers `500 cowork.host.error`.
   routes answer `500 cowork.host.error` and nothing is saved. So does a `control` that is
   not an array. What to do: check the spelling in your `Cowork::config`: `free`, `ranked`
   or `baton`, in lower case. No `mode` is still `baton`.
+- **BREAKING: an unknown `consent`, `routing` or `control.scope` throws too.** A misspelt
+  `consent` of `accept` admitted people without the subject's consent, and a misspelt
+  `scope` of `session` meant `view`. An absent or `null` value takes the default:
+  `notify`, `server`, `view`. What to do: check the spelling in your `Cowork::config`:
+  `consent` is `none`, `notify` or `accept`; `routing` is `server` or `direct`; `scope` is
+  `view` or `session`.
 
 ### Fixed
 

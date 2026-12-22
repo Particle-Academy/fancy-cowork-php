@@ -23,10 +23,15 @@ final class Config
         'maxParticipants' => 16,
     ];
 
-    public const array CONTROL_MODES = ['free', 'ranked', 'baton'];
+    private const array CHOICES = [
+        'consent' => ['none', 'notify', 'accept'],
+        'routing' => ['server', 'direct'],
+        'control.mode' => ['free', 'ranked', 'baton'],
+        'control.scope' => ['view', 'session'],
+    ];
 
     /**
-     * Throws on an unknown control mode.
+     * Throws on an unknown consent, routing, control mode or scope.
      *
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
@@ -38,7 +43,10 @@ final class Config
         if (! is_array($control)) {
             throw new InvalidArgumentException('cowork config: `control` must be an array.');
         }
+        self::controlScope($control);
         $config['control'] = [...$control, 'mode' => self::controlMode($control)];
+        $config['consent'] = self::consent($input);
+        $config['routing'] = self::choice('routing', $input['routing'] ?? self::DEFAULT['routing']);
         foreach (['limits', 'rate', 'size'] as $group) {
             $config[$group] = [...self::DEFAULT[$group], ...(isset($input[$group]) && is_array($input[$group]) ? $input[$group] : [])];
         }
@@ -46,19 +54,31 @@ final class Config
         return $config;
     }
 
-    /**
-     * The control mode, checked; none given is baton, the default. A mode nobody knows
-     * must never read as free control.
-     *
-     * @param  array<string, mixed>  $control
-     */
+    /** @param  array<string, mixed>  $config */
+    public static function consent(array $config): string
+    {
+        return self::choice('consent', $config['consent'] ?? self::DEFAULT['consent']);
+    }
+
+    /** @param  array<string, mixed>  $control  none given is baton, the default */
     public static function controlMode(array $control): string
     {
-        $mode = $control['mode'] ?? self::DEFAULT['control']['mode'];
-        if (! in_array($mode, self::CONTROL_MODES, true)) {
-            throw new InvalidArgumentException('cowork config: `control.mode` must be `free`, `ranked` or `baton`.');
+        return self::choice('control.mode', $control['mode'] ?? self::DEFAULT['control']['mode']);
+    }
+
+    /** @param  array<string, mixed>  $control  none given is view, the default */
+    public static function controlScope(array $control): string
+    {
+        return self::choice('control.scope', $control['scope'] ?? 'view');
+    }
+
+    /** One setting, checked: a value nobody knows throws, because a misspelt rule must never read as a weaker one. */
+    private static function choice(string $name, mixed $value): string
+    {
+        if (! in_array($value, self::CHOICES[$name], true)) {
+            throw new InvalidArgumentException("cowork config: `{$name}` must be one of ".implode(', ', self::CHOICES[$name]).'.');
         }
 
-        return $mode;
+        return $value;
     }
 }
