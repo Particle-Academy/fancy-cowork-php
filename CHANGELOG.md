@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 **Run `php artisan migrate`:** this version adds the table `cowork_starters`. Without it,
 starting a session answers `500 cowork.host.error`.
 
