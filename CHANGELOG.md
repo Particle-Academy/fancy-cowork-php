@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-24
+
+### Security
+
+- **Guzzle's minimum is now 7.19.1, or 8.8.1 on Guzzle 8.** Older Guzzle releases have published
+  advisories; the most serious (high,
+  [GHSA-jxpx-53gf-mvvw](https://github.com/guzzle/guzzle/security/advisories/GHSA-jxpx-53gf-mvvw))
+  lets a request's `Proxy` header set the outgoing HTTP proxy on CLI application
+  servers. This package only named 7.8.2 and 8.0 as its minimum, so an app could stay on an
+  affected version. Upgrade: `composer update particle-academy/fancy-cowork -W`. Nothing else changes.
+
 ## [0.6.1] - 2026-12-23
 
 ### Fixed
